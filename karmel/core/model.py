@@ -180,6 +180,15 @@ class RemovalMode(enum.Enum):
 
 
 @dataclass(frozen=True)
+class CleanupEntry:
+    """One thing a Cleanup Step would remove: a package name, a file name or a snap."""
+
+    name: str
+    size: int  # bytes
+    detail: str = ""  # what tells entries of one name apart, e.g. "Revision 9303"
+
+
+@dataclass(frozen=True)
 class Simulation:
     """What a Source's own resolver says a Removal would do. Nothing was changed.
 
@@ -198,6 +207,12 @@ class Simulation:
     dependent_items: tuple[InstalledItem, ...] = ()
     space_freed: int = 0  # bytes
     used_by: tuple[str, ...] = ()
+    # APT's Cleanup Step candidates, as they stand once this Removal has happened.
+    unused_packages: tuple[InstalledItem, ...] = ()  # autoremovable before this Operation
+    leftover_config: tuple[InstalledItem, ...] = ()  # in dpkg's "rc" state before this Operation
+    cached_files: tuple[CleanupEntry, ...] = ()  # downloaded package files
+    # Snap's Cleanup Step candidate: disabled revisions of snaps other than the item.
+    old_revisions: tuple[CleanupEntry, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -217,25 +232,38 @@ class LeftoverEntry:
     ticked: bool  # pre-ticked: only under "Remove completely"
 
 
-@dataclass(frozen=True)
-class CleanupEntry:
-    """One thing a Cleanup Step would remove, e.g. a snap's old revision."""
+class CleanupKind(enum.Enum):
+    """The Cleanup Steps, in the order the Preview lists them."""
 
-    name: str
-    detail: str
-    size: int  # bytes
+    UNUSED_PACKAGES = "Unused Packages"
+    LEFTOVER_CONFIG = "Leftover configuration"
+    PACKAGE_CACHE = "Package cache"
+    OLD_SNAP_REVISIONS = "Old versions of other snaps"
 
 
 @dataclass(frozen=True)
 class CleanupStep:
-    """One kind of tidying offered in the Preview with its own checkbox. Nothing here removes it."""
+    """One Cleanup Step in the Preview, with its own checkbox.
 
-    title: str
+    protected_hits: Protected Items the step would take; any hit skips the step
+    (the rest of the Operation still runs).
+    """
+
+    kind: CleanupKind
     entries: tuple[CleanupEntry, ...]
-    warning: str = ""
+    protected_hits: tuple[ProtectedHit, ...] = ()
 
     @property
-    def space_freed(self) -> int:
+    def skipped(self) -> bool:
+        return bool(self.protected_hits)
+
+    @property
+    def ticked(self) -> bool:
+        """Ticked by default, unless the step is skipped."""
+        return not self.skipped
+
+    @property
+    def size(self) -> int:
         return sum(e.size for e in self.entries)
 
 

@@ -10,7 +10,9 @@ from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core import protected
 from karmel.core.classification import is_application
 from karmel.core.leftovers import find_leftover_user_data
-from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
+from karmel.core.model import (
+    CleanupEntry, CleanupKind, CleanupStep, InstalledItem, Preview, RemovalMode, Simulation, Source,
+)
 from karmel.core.protected import MachineFacts
 from karmel.i18n import _
 
@@ -70,7 +72,28 @@ def plan_removal(
         warnings=warnings,
         leftover_user_data=leftovers,
         used_by=sim.used_by,
-        cleanup_steps=backend.cleanup_steps(item),
+        cleanup_steps=_cleanup_steps(item, sim, machine),
+    )
+
+
+def _cleanup_steps(
+    item: InstalledItem, sim: Simulation, machine: MachineFacts,
+) -> tuple[CleanupStep, ...]:
+    """The item's Source's Cleanup Steps, each checked against the Protected Item rules on its own."""
+    if item.source is Source.SNAP:
+        # Old revisions of other snaps are never an item, so nothing protected can be in them.
+        return (CleanupStep(CleanupKind.OLD_SNAP_REVISIONS, sim.old_revisions),) if sim.old_revisions else ()
+    if item.source is not Source.APT:
+        return ()
+    def entries(items):
+        return tuple(CleanupEntry(i.name, i.installed_size) for i in items)
+
+    return (
+        CleanupStep(CleanupKind.UNUSED_PACKAGES, entries(sim.unused_packages),
+                    protected.check(sim.unused_packages, machine)),
+        CleanupStep(CleanupKind.LEFTOVER_CONFIG, entries(sim.leftover_config),
+                    protected.check(sim.leftover_config, machine)),
+        CleanupStep(CleanupKind.PACKAGE_CACHE, sim.cached_files),
     )
 
 

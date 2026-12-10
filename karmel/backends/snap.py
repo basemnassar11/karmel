@@ -13,7 +13,7 @@ from karmel.backends.base import (
     CancelledFn, ProgressFn, ScanCancelled, SimulationCancelled, SourceBackend,
 )
 from karmel.core.model import (
-    CleanupEntry, CleanupStep, InstalledItem, ShippedPrivileges, Simulation, SnapFacts, Source,
+    CleanupEntry, InstalledItem, ShippedPrivileges, Simulation, SnapFacts, Source,
 )
 from karmel.i18n import _
 
@@ -81,12 +81,20 @@ class SnapBackend(SourceBackend):
         """
         if cancelled and cancelled():
             raise SimulationCancelled
-        revisions = [s for s in self._get("/v2/snaps?select=all") if s["name"] == item.name]
+        revisions = self._get("/v2/snaps?select=all")
+        mine = [s for s in revisions if s["name"] == item.name]
+        # Disabled revisions of the other snaps; an active (current) revision is never listed.
+        old = sorted((s for s in revisions if s["status"] != "active" and s["name"] != item.name),
+                     key=lambda s: (s["name"], len(s["revision"]), s["revision"]))
         if progress:
             progress(1, 1)
         return Simulation(
-            space_freed=sum(s.get("installed-size", 0) for s in revisions),
+            space_freed=sum(s.get("installed-size", 0) for s in mine),
             used_by=self._content_consumers(item.name),
+            old_revisions=tuple(
+                CleanupEntry(s["name"], s.get("installed-size", 0),
+                             _("Revision {rev}").format(rev=s["revision"]))
+                for s in old),
         )
 
     def _content_consumers(self, name: str) -> tuple[str, ...]:
@@ -97,21 +105,6 @@ class SnapBackend(SourceBackend):
             if link["interface"] == "content" and link["slot"]["snap"] == name
             and link["plug"]["snap"] != name
         }))
-
-    def cleanup_steps(self, item: InstalledItem) -> tuple[CleanupStep, ...]:
-        """Old disabled revisions of the other snaps; the active revision is never listed."""
-        old = [s for s in self._get("/v2/snaps?select=all")
-               if s["status"] != "active" and s["name"] != item.name]
-        if not old:
-            return ()
-        old.sort(key=lambda s: (s["name"], len(s["revision"]), s["revision"]))
-        return (CleanupStep(
-            title=_("Old versions of other snaps"),
-            entries=tuple(CleanupEntry(
-                s["name"], _("Revision {rev}").format(rev=s["revision"]), s.get("installed-size", 0))
-                for s in old),
-            warning=_("Those snaps cannot roll back to an earlier version afterwards."),
-        ),)
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("Snap execution arrives with the Removal ticket")

@@ -14,7 +14,9 @@ from karmel.backends.base import (
 )
 from karmel.backends.desktop_entry import is_visible_launcher, read_entry
 from karmel.backends.privileges import shipped_by_package
-from karmel.core.model import AptRepo, InstalledItem, RemovalMode, Simulation, Source
+from karmel.core.model import (
+    AptRepo, CleanupEntry, InstalledItem, RemovalMode, Simulation, Source,
+)
 
 
 class AptBackend(SourceBackend):
@@ -138,6 +140,7 @@ class AptBackend(SourceBackend):
         initial = self._initial_packages()
         step(1)
         unused_before = {p.name for p in cache if p.is_installed and p.is_auto_removable}
+        leftover_config = [p for p in cache if p._pkg.current_state == apt_pkg.CURSTATE_CONFIG_FILES]
         step(2)
 
         candidates = self._removal_set(cache, item.name, purge, unused_before)
@@ -159,7 +162,30 @@ class AptBackend(SourceBackend):
             kept_dependencies=items(cache[n] for n in kept),
             dependent_items=items(dependents),
             space_freed=freed,
+            # What autoremove still finds once this Removal is done: never its own packages.
+            unused_packages=items(
+                cache[n] for n in unused_before - {item.name} - {p.name for p in dependents}),
+            leftover_config=tuple(
+                self._rc_item(p) for p in sorted(leftover_config, key=lambda p: p.name)),
+            cached_files=self._cached_files(),
         )
+
+    def _rc_item(self, pkg: apt.Package) -> InstalledItem:
+        """A package dpkg removed but did not purge, sized by the configuration files it kept."""
+        ver = pkg._pkg.version_list[0]
+        conffiles = self._root / f"var/lib/dpkg/info/{pkg.name}.conffiles"
+        paths = conffiles.read_text(errors="replace").splitlines() if conffiles.is_file() else []
+        sizes = (self._root / p.split()[0].lstrip("/") for p in paths if p.strip())
+        return InstalledItem(
+            name=pkg.name, version=ver.ver_str, source=Source.APT,
+            installed_size=sum(f.stat().st_size for f in sizes if f.is_file()),
+            explicitly_installed=False, apt_essential=pkg._pkg.essential,
+            apt_priority=ver.priority_str,
+        )
+
+    def _cached_files(self) -> tuple[CleanupEntry, ...]:
+        archives = self._root / "var/cache/apt/archives"
+        return tuple(CleanupEntry(f.name, f.stat().st_size) for f in sorted(archives.glob("*.deb")))
 
     @staticmethod
     def _removal_set(cache, name, purge, unused_before):

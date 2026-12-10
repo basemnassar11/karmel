@@ -6,12 +6,20 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from karmel.core.model import CleanupEntry, LeftoverEntry, Preview
+from karmel.core.model import CleanupEntry, CleanupKind, CleanupStep, LeftoverEntry, Preview
 from karmel.i18n import _
 
 ORPHANS_HEADING = _("Removed along with it")
 DEPENDENTS_HEADING = _("These apps will also be removed")
 LEFTOVERS_HEADING = _("Leftover User Data")
+CLEANUP_HEADING = _("Cleanup")
+
+_STEP_TITLES = {
+    CleanupKind.UNUSED_PACKAGES: _("Remove unused packages"),
+    CleanupKind.LEFTOVER_CONFIG: _("Remove leftover configuration"),
+    CleanupKind.PACKAGE_CACHE: _("Clear the package cache"),
+    CleanupKind.OLD_SNAP_REVISIONS: _("Old versions of other snaps"),
+}
 
 
 @dataclass(frozen=True)
@@ -55,5 +63,22 @@ def leftover_text(entry: LeftoverEntry) -> tuple[str, str]:
 
 
 def cleanup_entry_text(entry: CleanupEntry) -> tuple[str, str]:
-    """Title and subtitle of a Cleanup Step row: the name, then its detail and size."""
-    return entry.name, f"{entry.detail} \u00b7 {GLib.format_size(entry.size)}"
+    """Title and subtitle of a Cleanup Step's entry: the name, then its detail and size."""
+    size = GLib.format_size(entry.size)
+    return entry.name, f"{entry.detail} \u00b7 {size}" if entry.detail else size
+
+
+def cleanup_step_text(step: CleanupStep) -> tuple[str, str]:
+    """Title and subtitle of a Cleanup Step row; a skipped step says why instead of what."""
+    title = _STEP_TITLES[step.kind]
+    if step.skipped:
+        why = " ".join(f"{h.item.name}: {' '.join(h.reasons)}" for h in step.protected_hits)
+        return title, _("Skipped. {why}").format(why=why)
+    if not step.entries:
+        return title, _("Nothing to remove")
+    # ponytail: no ngettext until translations start.
+    count = _("1 item") if len(step.entries) == 1 else _("{n} items").format(n=len(step.entries))
+    text = _("{count}, {size}").format(count=count, size=GLib.format_size(step.size))
+    if step.kind is CleanupKind.OLD_SNAP_REVISIONS:
+        text += " " + _("Those snaps cannot roll back to an earlier version afterwards.")
+    return title, text

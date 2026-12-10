@@ -4,7 +4,7 @@ import pytest
 
 from karmel.backends.base import SimulationCancelled
 from karmel.backends.snap import SnapBackend
-from karmel.core.model import RemovalMode
+from karmel.core.model import CleanupKind, RemovalMode
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
 
@@ -116,14 +116,14 @@ def test_old_versions_of_other_snaps_are_a_cleanup_step_listing_each_revision_an
     p = plan(snapd, "bitwarden")
 
     (step,) = p.cleanup_steps
-    assert step.title == "Old versions of other snaps"
+    assert step.kind is CleanupKind.OLD_SNAP_REVISIONS
+    assert not step.skipped and step.ticked
     assert [(e.name, e.detail, e.size) for e in step.entries] == [
         ("core24", "Revision 1100", 300),
         ("firefox", "Revision 9100", 400),
         ("firefox", "Revision 9303", 500),
     ]
-    assert step.space_freed == 1200
-    assert "cannot roll back" in step.warning
+    assert step.size == 1200
 
 
 def test_without_old_revisions_there_is_no_cleanup_step(snapd):
