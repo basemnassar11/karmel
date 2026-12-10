@@ -21,10 +21,19 @@ def preview(orphans=0, dependents=0, freed=0):
     )
 
 
-def test_confirm_button_names_the_total_and_is_disabled_for_now():
+def test_confirm_button_names_the_total_and_is_enabled_for_an_apt_item():
     text = confirm_text(preview(orphans=20, dependents=10))
 
     assert text.label == "Remove 31 items"
+    assert text.sensitive is True
+    assert text.reason == "An administrator will be asked to approve this"
+
+
+def test_confirm_button_stays_disabled_for_a_source_that_cannot_be_removed_yet():
+    snap = replace(preview(), item=InstalledItem("app", "1", Source.SNAP, 0, True))
+
+    text = confirm_text(snap)
+
     assert text.sensitive is False
     assert text.reason == "Removal arrives in a later version"
 

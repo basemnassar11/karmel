@@ -1,0 +1,193 @@
+"""The one-shot privileged helper (ADR 0001): validate, simulate again, change, verify.
+
+Started by pkexec once per confirmed Operation, as root. It trusts nothing it is
+given: the argument, the environment and stdin are all checked before anything
+changes. It exits with a code from protocol.Exit (never pkexec's 126/127) after one
+final "result" JSON line.
+"""
+
+from __future__ import annotations
+
+import os
+import pwd
+import re
+import shutil
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from karmel.backends.apt import AptBackend
+from karmel.backends.base import SimulationCancelled
+from karmel.core import protected
+from karmel.core.fingerprint import fingerprint
+from karmel.core.model import RemovalMode
+from karmel.core.protected import MachineFacts
+from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
+from karmel.helper.channel import Channel
+from karmel.helper.protocol import ACTIONS, Exit, Plan, PlanRejected, parse_plan
+from karmel.machine_facts import read_machine_facts
+
+TEST_ROOT_VAR = "KARMEL_HELPER_TEST_ROOT"
+_UID_RE = re.compile(r"[0-9]{1,9}")
+
+
+@dataclass(frozen=True)
+class RunMode:
+    """How this run was started. `error` set means refuse to run."""
+
+    uid: int | None = None  # the invoking user, from pkexec
+    test_root: Path | None = None  # a fixture APT root; only ever set when not root
+    error: str = ""
+
+
+def resolve_run_mode(euid: int, environ: Mapping[str, str], real_uid: int | None = None) -> RunMode:
+    """Production is root started by pkexec. Test mode is for unprivileged runs only:
+    as root the test variable is an error, so it can never redirect a privileged run.
+    (pkexec also drops every variable but a few safe ones before starting us.)"""
+    test_root = environ.get(TEST_ROOT_VAR)
+    if euid == 0 and test_root is not None:
+        return RunMode(error="Test mode is not allowed as root: the helper must be started by pkexec.")
+    if euid != 0 and test_root is None:
+        return RunMode(error="The helper must be started by pkexec, as root.")
+    raw = environ.get("PKEXEC_UID")
+    if raw is None and test_root is not None:
+        uid = os.getuid() if real_uid is None else real_uid
+    elif raw is not None and _UID_RE.fullmatch(raw):
+        uid = int(raw)
+    else:
+        return RunMode(error="The helper must be started by pkexec, which names the invoking user.")
+    try:
+        if uid == 0:
+            raise KeyError
+        pwd.getpwuid(uid)
+    except KeyError:
+        return RunMode(error="The invoking user is not a normal user account.")
+    return RunMode(uid=uid, test_root=Path(test_root) if test_root else None)
+
+
+def main(argv: list[str], environ: Mapping[str, str] = os.environ) -> int:
+    channel = Channel()
+    try:
+        code = _run(argv, environ, channel)
+    except PlanRejected as rejected:
+        code = _finish(channel, Exit.REFUSED, "refused", str(rejected))
+    except Exception as error:  # a bug must still end with a result line and a safe code
+        code = _finish(channel, Exit.FAILED, "failed", f"The helper failed unexpectedly: {error}")
+    return int(code)
+
+
+def _finish(channel: Channel, code: Exit, status: str, message: str, **fields) -> Exit:
+    channel.emit("result", status=status, message=message, **fields)
+    return code
+
+
+def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
+    mode = resolve_run_mode(os.geteuid(), environ)
+    if mode.error:
+        return _finish(channel, Exit.REFUSED, "refused", mode.error)
+    if len(argv) != 2 or argv[1] not in ACTIONS:
+        return _finish(channel, Exit.REFUSED, "refused",
+                       f"The helper takes exactly one action: {', '.join(ACTIONS)}.")
+    plan = parse_plan(channel.read_plan_line(), argv[1])
+
+    system = FixtureSystem(mode.test_root, environ.get("KARMEL_HELPER_TEST_DPKG", "")) if mode.test_root else AptSystem("/")
+    if not mode.test_root:
+        # ponytail: pkexec already sets a clean environment; these only quiet the tools.
+        os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", DEBIAN_FRONTEND="noninteractive",
+                          APT_LISTCHANGES_FRONTEND="none", LC_ALL="C.UTF-8")
+    return _remove(plan, system, channel)
+
+
+def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
+    backend = AptBackend(system.root)
+    name = plan.items[0]
+    channel.emit("phase", phase="preparing", cancellable=True)
+
+    # The helper's own fresh read of the system: every name must be installed.
+    installed = backend.installed_items((name, *plan.mark_explicit))
+    for wanted in (name, *plan.mark_explicit):
+        if wanted not in installed:
+            raise PlanRejected(f"{wanted} is not installed.")
+    if channel.cancel_requested():
+        return _cancelled(channel)
+
+    try:
+        sim = backend.simulate(
+            installed[name], plan.mode, frozenset(plan.mark_explicit),
+            lambda done, total: channel.emit("progress", done=done, total=total),
+            channel.cancel_requested)
+    except SimulationCancelled:
+        return _cancelled(channel)
+
+    removing = (installed[name], *sim.orphaned_dependencies, *sim.dependent_items)
+    if hits := protected.check(removing, _machine(system)):
+        names = ", ".join(h.item.name for h in hits)
+        raise PlanRejected(f"This would remove something the computer needs: {names}.")
+    kept = sorted(i.name for i in sim.kept_dependencies)
+    if kept != sorted(plan.mark_explicit) or \
+            fingerprint(installed[name], plan.mode, sim) != plan.fingerprint:
+        return _finish(channel, Exit.NOTHING_CHANGED, "changed",
+                       "The system changed since the Preview. Nothing was changed.")
+    if channel.cancel_requested():
+        return _cancelled(channel)
+    try:
+        system.probe_lock()
+    except LockBusy:
+        return _finish(channel, Exit.LOCK_BUSY, "lock_busy",
+                       "Another program is installing or removing software. Nothing was changed.")
+
+    # From here the system changes; cancel is refused until the step finishes.
+    channel.emit("phase", phase="changing", cancellable=False)
+    expected = {i.name for i in removing}
+    free_before = shutil.disk_usage(system.root).free
+    started = False
+    try:
+        if kept:
+            system.mark_manual(kept)
+        started = True
+        system.remove(name, plan.mode is RemovalMode.REMOVE_COMPLETELY, expected,
+                      lambda done, total: channel.emit("progress", done=done, total=total))
+    except LockBusy:
+        return _finish(channel, Exit.LOCK_BUSY, "lock_busy",
+                       "Another program is installing or removing software.",
+                       state=_state(backend, expected))
+    except Exception as error:
+        code, status = (Exit.INTERRUPTED, "interrupted") if started and not isinstance(
+            error, NotStarted) else (Exit.FAILED, "failed")
+        return _finish(channel, code, status, f"The removal did not finish: {error}",
+                       state=_state(backend, expected))
+
+    # Success only once the packages are really gone.
+    channel.emit("phase", phase="verifying", cancellable=False)
+    remaining = sorted(set(backend.installed_items(expected)))
+    if remaining:
+        return _finish(channel, Exit.FAILED, "failed",
+                       "The removal finished but some packages are still installed.",
+                       state=_state(backend, expected))
+    return _finish(channel, Exit.OK, "done", "Removed.", removed=sorted(expected),
+                   marked_explicit=kept,
+                   space_freed=max(shutil.disk_usage(system.root).free - free_before, 0))
+
+
+def _cancelled(channel: Channel) -> Exit:
+    return _finish(channel, Exit.NOTHING_CHANGED, "cancelled", "Cancelled. Nothing was changed.")
+
+
+def _machine(system: AptSystem) -> MachineFacts:
+    return read_machine_facts(system.root, environ={})
+
+
+def _state(backend: AptBackend, expected: set[str]) -> str:
+    """Where the system stands, in plain words, for a result that is not a success."""
+    try:
+        left = sorted(backend.installed_items(expected))
+    except Exception:
+        return "The state of the packages could not be read; run Repair."
+    if len(left) == len(expected):
+        return "Nothing was removed."
+    return f"Partly removed. Still installed: {', '.join(left)}." if left else "Everything was removed."
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

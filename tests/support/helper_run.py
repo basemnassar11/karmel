@@ -1,0 +1,92 @@
+"""Run the privileged helper as an unprivileged subprocess in test mode (seam 2).
+
+Never starts pkexec and never runs as root: test mode points the helper at a
+fixture APT root and makes it change that fixture instead of the machine.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from karmel.backends.apt import AptBackend
+from karmel.core.model import RemovalMode
+from karmel.core.planning import plan_removal
+from karmel.core.protected import MachineFacts
+from karmel.helper.protocol import Plan, plan_from_preview
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@dataclass
+class HelperResult:
+    code: int
+    events: list[dict] = field(default_factory=list)
+    stderr: str = ""
+
+    @property
+    def result(self) -> dict:
+        return next(e for e in reversed(self.events) if e.get("event") == "result")
+
+
+def run_helper(
+    root, *argv, stdin: bytes = b"", env=None, on_event=None, test_mode: bool = True,
+) -> HelperResult:
+    """Run `python -m karmel.helper <argv>`, feed stdin, read JSON lines until it exits.
+
+    stdin stays open until the helper exits, as the window's launcher keeps it open
+    for cancel requests. on_event(send, event) may call send(bytes) mid-run.
+    """
+    environ = {"PATH": os.environ["PATH"]}
+    if test_mode:
+        environ["KARMEL_HELPER_TEST_ROOT"] = str(root)
+    environ.update(env if env is not None else {})
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "karmel.helper", *argv], cwd=REPO, env=environ,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def send(data: bytes) -> None:
+        try:
+            proc.stdin.write(data)
+            proc.stdin.flush()
+        except BrokenPipeError:  # it refused and exited before reading everything
+            pass
+
+    events = []
+    send(stdin)
+    if b"\n" not in stdin:  # an unfinished line: nothing more will come
+        proc.stdin.close()
+    for line in proc.stdout:
+        event = json.loads(line)
+        events.append(event)
+        if on_event:
+            on_event(send, event)
+    try:
+        proc.stdin.close()
+    except (BrokenPipeError, ValueError):
+        pass
+    code = proc.wait(timeout=30)
+    return HelperResult(code, events, proc.stderr.read().decode())
+
+
+def plan_json(plan: Plan | dict) -> bytes:
+    data = plan.to_dict() if isinstance(plan, Plan) else plan
+    return json.dumps(data).encode() + b"\n"
+
+
+def preview_plan(root, name: str, mode=RemovalMode.REMOVE, keep=frozenset()) -> Plan:
+    """The plan the window would send for this Removal: made from a real Preview."""
+    backend = AptBackend(root)
+    item = next(i for i in backend.list_items() if i.name == name)
+    preview = plan_removal(backend, item, mode, frozenset(keep), machine=MachineFacts())
+    return plan_from_preview(preview)
+
+
+def valid_plan(root, name="app") -> dict:
+    return preview_plan(root, name).to_dict()
+
+

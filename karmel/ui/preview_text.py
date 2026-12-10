@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from karmel.core.model import LeftoverEntry, Preview
+from karmel.core.model import LeftoverEntry, Preview, Source
 from karmel.i18n import _
 
 ORPHANS_HEADING = _("Removed along with it")
@@ -22,7 +22,7 @@ class ConfirmText:
 
 
 def confirm_text(preview: Preview) -> ConfirmText:
-    """The confirm button names the total. Disabled until Removal itself exists."""
+    """The confirm button names the total. Only APT Removals exist so far."""
     if preview.refused:
         return ConfirmText(
             _("Remove"), sensitive=False,
@@ -30,7 +30,9 @@ def confirm_text(preview: Preview) -> ConfirmText:
     n = preview.total_count
     # ponytail: two strings instead of ngettext; add ngettext when translations start.
     label = _("Remove 1 item") if n == 1 else _("Remove {n} items").format(n=n)
-    return ConfirmText(label, sensitive=False, reason=_("Removal arrives in a later version"))
+    if preview.item.source is not Source.APT:
+        return ConfirmText(label, sensitive=False, reason=_("Removal arrives in a later version"))
+    return ConfirmText(label, sensitive=True, reason=_("An administrator will be asked to approve this"))
 
 
 def refusal_lines(preview: Preview) -> list[str]:

@@ -202,7 +202,8 @@ class MainWindow(Adw.ApplicationWindow):
         item = self._store.get_item(position).item
         backend = self._by_source.get(item.source)
         if backend:
-            PreviewDialog(backend, item, self._inventory.items).present(self)
+            PreviewDialog(backend, item, self._inventory.items,
+                          on_removed=self._start_scan).present(self)
 
     # -- scanning -----------------------------------------------------------
 

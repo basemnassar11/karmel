@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from gi.repository import Adw, GLib, Gtk
 
 from karmel.backends.base import SourceBackend
 from karmel.core.model import InstalledItem, Preview, RemovalMode
+from karmel.helper.protocol import plan_from_preview
 from karmel.i18n import _
+from karmel.launcher import Launcher, Outcome, OutcomeKind
 from karmel.machine_facts import read_machine_facts
+from karmel.ui.operation_text import cancel_state, phase_text, result_text
+from karmel.ui.operation_worker import OperationWorker
 from karmel.ui.preview_text import (
     DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, confirm_text, leftover_text,
     refusal_lines, space_text,
@@ -20,8 +24,14 @@ from karmel.ui.preview_worker import PreviewWorker
 
 class PreviewDialog(Adw.Dialog):
     def __init__(self, backend: SourceBackend, item: InstalledItem,
-                 inventory: Sequence[InstalledItem] = ()):
+                 inventory: Sequence[InstalledItem] = (),
+                 launcher: Launcher | None = None,
+                 on_removed: Callable[[], None] = lambda: None):
         super().__init__(title=item.name, content_width=480, content_height=560)
+        self._launcher = launcher or Launcher()
+        self._on_removed = on_removed  # called when something was removed: the list is stale
+        self._preview: Preview | None = None  # the Preview on screen, which Confirm sends
+        self._operation: OperationWorker | None = None
         self._backend = backend
         self._item = item
         self._machine = read_machine_facts()
@@ -36,6 +46,8 @@ class PreviewDialog(Adw.Dialog):
         self._stack.add_named(self._build_working_page(), "working")
         self._stack.add_named(self._build_result_page(), "result")
         self._stack.add_named(self._build_error_page(), "error")
+        self._stack.add_named(self._build_operating_page(), "operating")
+        self._stack.add_named(self._build_outcome_page(), "outcome")
 
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
@@ -82,9 +94,31 @@ class PreviewDialog(Adw.Dialog):
         self._error = Adw.StatusPage(title=_("Could not work out the result"))
         return self._error
 
+    def _build_operating_page(self) -> Gtk.Widget:
+        self._op_label = Gtk.Label(label=phase_text("preparing"))
+        self._op_progress = Gtk.ProgressBar()
+        self._op_cancel = Gtk.Button(label=_("Cancel"), halign=Gtk.Align.CENTER)
+        self._op_cancel.connect("clicked", lambda _b: self._operation and self._operation.cancel())
+        self._op_reason = Gtk.Label()
+        self._op_reason.add_css_class("dim-label")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER,
+                      margin_start=36, margin_end=36)
+        for widget in (self._op_label, self._op_progress, self._op_cancel, self._op_reason):
+            box.append(widget)
+        return box
+
+    def _build_outcome_page(self) -> Gtk.Widget:
+        self._outcome = Adw.StatusPage()
+        self._outcome_button = Gtk.Button(halign=Gtk.Align.CENTER)
+        self._outcome_button.add_css_class("suggested-action")
+        self._outcome_button.connect("clicked", lambda _b: self._on_outcome_button())
+        self._outcome.set_child(self._outcome_button)
+        return self._outcome
+
     def _build_confirm_bar(self) -> Gtk.Widget:
         self._confirm = Gtk.Button(label=_("Remove"), sensitive=False, halign=Gtk.Align.FILL)
         self._confirm.add_css_class("destructive-action")
+        self._confirm.connect("clicked", lambda _b: self._start_operation())
         self._reason = Gtk.Label()
         self._reason.add_css_class("dim-label")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12,
@@ -136,6 +170,7 @@ class PreviewDialog(Adw.Dialog):
     # -- showing a Preview -----------------------------------------------------
 
     def _show(self, preview: Preview) -> None:
+        self._preview = preview
         self._clear_groups()
         self._add_notes(_("Karmel will not remove this"), refusal_lines(preview))
         self._add_notes(_("Please note"), list(preview.warnings))
@@ -201,6 +236,59 @@ class PreviewDialog(Adw.Dialog):
             group.add(row)
         self._groups.add(group)
         self._shown.append(group)
+
+    # -- running the Operation ---------------------------------------------------
+
+    def _start_operation(self) -> None:
+        """Confirm: send exactly the Preview on screen. pkexec shows the password dialog."""
+        preview = self._preview
+        if preview is None or preview.refused:
+            return
+        self._cancel_worker()
+        self.set_can_close(False)  # closing now could hide a half-finished removal
+        self._op_label.set_label(_("Waiting for administrator approval…"))
+        self._op_cancel.set_sensitive(False)  # the password dialog has its own Cancel
+        self._op_reason.set_label("")
+        self._op_progress.set_fraction(0)
+        self._stack.set_visible_child_name("operating")
+        self._operation = OperationWorker(
+            self._launcher, plan_from_preview(preview),
+            on_event=self._on_operation_event, on_done=self._on_operation_done)
+        self._operation.start()
+
+    def _on_operation_event(self, event: dict) -> None:
+        if event["event"] == "phase":
+            self._set_phase(event["phase"], bool(event.get("cancellable")))
+        elif event["event"] == "progress" and event.get("total"):
+            self._op_progress.set_fraction(event["done"] / event["total"])
+
+    def _set_phase(self, phase: str, cancellable: bool) -> None:
+        self._op_label.set_label(phase_text(phase))
+        sensitive, reason = cancel_state(cancellable)
+        self._op_cancel.set_sensitive(sensitive)
+        self._op_reason.set_label(reason)
+
+    def _on_operation_done(self, outcome: Outcome) -> None:
+        self._operation = None
+        self.set_can_close(True)
+        text = result_text(outcome)
+        self._outcome.set_title(text.title)
+        self._outcome.set_description(text.description)
+        self._outcome_next = "replan" if text.replan else "retry" if text.retry else "close"
+        self._outcome_button.set_label(
+            {"replan": _("Show the fresh preview"), "retry": _("Try again"),
+             "close": _("Close")}[self._outcome_next])
+        self._stack.set_visible_child_name("outcome")
+        if outcome.kind is OutcomeKind.DONE:
+            self._on_removed()
+
+    def _on_outcome_button(self) -> None:
+        if self._outcome_next == "retry":
+            self._start_operation()  # the same Preview, asked and approved again
+        elif self._outcome_next == "replan":
+            self._replan()
+        else:
+            self.close()
 
     def _fail(self, error: Exception) -> None:
         self._error.set_description(str(error))
