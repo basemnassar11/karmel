@@ -46,7 +46,7 @@ class TrustRating:
 class Rule:
     applies: Callable[[InstalledItem], bool]
     highest_level: TrustLevel
-    evidence: str
+    evidence: str | Callable[[InstalledItem], str]  # a function when it names facts of the item
 
 
 # -- conditions on facts ----------------------------------------------------
@@ -142,6 +142,23 @@ RULES: tuple[Rule, ...] = (
          TrustLevel.UNVERIFIED,
          _("This version is available from no configured repository (a local .deb, "
            "a removed repository, or a version no longer offered).")),
+    # -- integrity: checksums of the installed files (see core/checksums.py) --
+    Rule(lambda i: i.checksums is not None and not i.checksums.done,
+         TrustLevel.TRUSTED,
+         _("Checking…")),
+    Rule(lambda i: bool(i.checksums and i.checksums.failed),
+         TrustLevel.RISKY,
+         lambda i: _("These installed files do not match the checksums of their package: {files}.")
+         .format(files=", ".join(i.checksums.failed))),
+    Rule(lambda i: bool(i.checksums and i.checksums.done and i.checksums.checked
+                        and not i.checksums.failed),
+         TrustLevel.TRUSTED,
+         _("The installed files match the checksums of their package "
+           "(configuration files are not checked).")),
+    Rule(lambda i: bool(i.checksums and i.checksums.unreadable),
+         TrustLevel.TRUSTED,
+         lambda i: _("These files could not be read, so they were not checked: {files}.")
+         .format(files=", ".join(i.checksums.unreadable))),
     # Snap
     Rule(lambda i: _snap(i, lambda f: f.publisher_validation in ("verified", "starred")
                          and f.confinement == "strict")
@@ -175,6 +192,9 @@ _NO_RULE = Evidence(
 
 
 def rate(item: InstalledItem) -> TrustRating:
-    evidence = tuple(Evidence(r.evidence, r.highest_level) for r in RULES if r.applies(item))
+    evidence = tuple(
+        Evidence(r.evidence(item) if callable(r.evidence) else r.evidence, r.highest_level)
+        for r in RULES if r.applies(item)
+    )
     evidence = evidence or (_NO_RULE,)
     return TrustRating(min(e.level for e in evidence), evidence)

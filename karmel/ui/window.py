@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from gi.repository import Adw, Gio, GObject, Gtk
 
 from karmel.core.browse import SortKey, View, browse, ratings_available
+from karmel.core.checksums import ChecksumCache, default_cache_path
 from karmel.core.inventory import Inventory
-from karmel.core.model import InstalledItem, Source, TrustRating
+from karmel.core.model import ChecksumCheck, InstalledItem, Source, TrustRating
 from karmel.i18n import _
+from karmel.ui.checksum_worker import ChecksumWorker
 from karmel.ui.details_text import details, sort_label
 from karmel.ui.row_text import TRUST_NOTE, describe, unavailable_notice
 from karmel.ui.preview_dialog import PreviewDialog
@@ -25,11 +28,13 @@ class ItemObject(GObject.Object):
 
 
 class MainWindow(Adw.ApplicationWindow):
-    def __init__(self, backends, **kwargs):
+    def __init__(self, backends, verify_checksums: bool = True, **kwargs):
         super().__init__(title=_("Karmel"), default_width=720, default_height=640, **kwargs)
         self._backends = backends
+        self._verify_checksums = verify_checksums
         self._by_source = {b.source: b for b in backends}
         self._worker: ScanWorker | None = None
+        self._checker: ChecksumWorker | None = None
 
         self._inventory = Inventory()
         self._store = Gio.ListStore.new(ItemObject)
@@ -202,6 +207,8 @@ class MainWindow(Adw.ApplicationWindow):
     # -- scanning -----------------------------------------------------------
 
     def _start_scan(self) -> None:
+        if self._checker:
+            self._checker.cancel()
         self._progress.set_fraction(0)
         self._stack.set_visible_child_name("scanning")
         self._worker = ScanWorker(
@@ -226,6 +233,21 @@ class MainWindow(Adw.ApplicationWindow):
         self._banner.set_title(notice)
         self._banner.set_revealed(bool(notice))
         self._stack.set_visible_child_name("list")
+        if self._verify_checksums:
+            self._checker = ChecksumWorker(
+                Path("/"), inventory.items, ChecksumCache(default_cache_path()),
+                on_done=self._on_checked)
+            self._checker.start()
+
+    def _on_checked(self, results: dict[str, ChecksumCheck]) -> None:
+        self._inventory.apply_checksums(results)
+        selected = self._selection.get_selected_item()
+        self._refresh()
+        if selected is not None:  # the refresh rebuilt the list: keep the open item selected
+            for position, row in enumerate(self._store):
+                if (row.item.source, row.item.name) == (selected.item.source, selected.item.name):
+                    self._selection.set_selected(position)
+                    break
 
     def _show_message(self, title: str, description: str) -> None:
         self._message.set_title(title)

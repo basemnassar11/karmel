@@ -84,6 +84,19 @@ class FlatpakFacts:
 
 
 @dataclass(frozen=True)
+class ChecksumCheck:
+    """Where verifying an APT item's installed files against its package checksums stands."""
+
+    done: bool = True
+    checked: int = 0  # files compared (configuration files and unreadable files excluded)
+    failed: tuple[str, ...] = ()  # absolute paths whose content differs from the package's
+    unreadable: tuple[str, ...] = ()  # files the user may not read: noted, never a failure
+
+
+CHECKING = ChecksumCheck(done=False)
+
+
+@dataclass(frozen=True)
 class SnapFacts:
     """What snapd reports that later Trust rules need (empty strings mean unknown)."""
 
@@ -131,6 +144,7 @@ class InstalledItem:
     channel: str = ""
     snap: SnapFacts | None = None  # set for Snap items only
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
+    checksums: ChecksumCheck | None = None  # APT only; None when not verified or not applicable
     file_facts: FileFacts | None = None  # AppImage and Manual Install only
     flatpak: FlatpakFacts | None = None  # set for Flatpak items only
 
