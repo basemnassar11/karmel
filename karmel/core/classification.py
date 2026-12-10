@@ -12,12 +12,14 @@ def is_application(item: InstalledItem) -> bool:
 
     ponytail: Flatpak apps join when their backend lands.
     """
-    return (
-        item.source is Source.APPIMAGE
-        or item.has_visible_launcher
-        or (
-            item.source is Source.APT
-            and item.explicitly_installed
-            and not item.in_os_install
-        )
+    if item.source is Source.SNAP:
+        # ponytail: a snap is an Application only with a launcher, so bases, core,
+        # snapd, content snaps and launcher-less CLI snaps stay System Components.
+        return item.has_visible_launcher
+    if item.source is Source.APPIMAGE:
+        return True
+    return item.has_visible_launcher or (
+        item.source is Source.APT
+        and item.explicitly_installed
+        and not item.in_os_install
     )

@@ -13,6 +13,7 @@ from gi.repository import Adw, GLib  # noqa: E402
 from karmel.backends.appimage import AppImageBackend  # noqa: E402
 from karmel.backends.apt import AptBackend  # noqa: E402
 from karmel.backends.manual import ManualInstallBackend  # noqa: E402
+from karmel.backends.snap import SnapBackend  # noqa: E402
 from karmel.i18n import _  # noqa: E402
 from karmel.preferences import Preferences  # noqa: E402
 from karmel.ui.window import MainWindow  # noqa: E402
@@ -30,6 +31,7 @@ class KarmelApp(Adw.Application):
         prefs = Preferences()
         backends = [
             AptBackend(),
+            SnapBackend(),
             AppImageBackend(extra_folders=lambda: prefs.appimage_folders),
             ManualInstallBackend(),
         ]

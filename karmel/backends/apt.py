@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+from datetime import datetime, timezone
 from pathlib import Path
 
 import apt
@@ -42,14 +43,19 @@ class AptBackend(SourceBackend):
         return items
 
     def _item(self, pkg: apt.Package, initial: set[str]) -> InstalledItem:
+        listing = self._listing(pkg)
+        launcher = self._visible_launcher(listing)
         return InstalledItem(
             name=pkg.name,  # arch suffix only for non-native architectures
             version=pkg.installed.version,
             source=Source.APT,
             installed_size=pkg.installed.installed_size,
             explicitly_installed=not pkg.is_auto_installed,
-            has_visible_launcher=self._has_visible_launcher(pkg),
+            has_visible_launcher=launcher is not None,
             in_os_install=pkg.name in initial,
+            description=pkg.installed.summary,
+            icon=_desktop_icon(launcher) if launcher else "",
+            installed_date=_mtime(listing),
         )
 
     def _initial_packages(self) -> set[str]:
@@ -68,23 +74,45 @@ class AptBackend(SourceBackend):
                 if s.get("Status", "").endswith(" installed")
             }
 
-    def _has_visible_launcher(self, pkg: apt.Package) -> bool:
-        """True if the package installed a .desktop file that is not hidden."""
+    def _listing(self, pkg: apt.Package) -> Path | None:
+        """The package's dpkg file list, whose mtime is when dpkg last changed it."""
         arch = pkg.installed.architecture
         for list_name in (f"{pkg.shortname}:{arch}.list", f"{pkg.shortname}.list"):
             listing = self._root / "var/lib/dpkg/info" / list_name
             if listing.is_file():
-                break
-        else:
-            return False
+                return listing
+        return None
+
+    def _visible_launcher(self, listing: Path | None) -> Path | None:
+        """The package's visible .desktop file, if it installed one."""
+        if listing is None:
+            return None
         for line in listing.read_text(errors="replace").splitlines():
             if line.startswith("/usr/share/applications/") and line.endswith(".desktop"):
-                if is_visible_launcher(self._root / line.lstrip("/")):
-                    return True
-        return False
+                desktop = self._root / line.lstrip("/")
+                if is_visible_launcher(desktop):
+                    return desktop
+        return None
 
     def simulate(self, item: InstalledItem):
         raise NotImplementedError("APT simulation arrives with the Preview ticket")
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("APT execution arrives with the Removal ticket")
+
+
+def _desktop_icon(desktop_file: Path) -> str:
+    in_entry = False
+    for line in desktop_file.read_text(errors="replace").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            in_entry = line == "[Desktop Entry]"
+        elif in_entry and line.startswith("Icon="):
+            return line[5:].strip()
+    return ""
+
+
+def _mtime(path: Path | None) -> datetime | None:
+    if path is None:
+        return None
+    return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
