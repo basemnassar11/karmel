@@ -13,10 +13,11 @@ id karmel-test >/dev/null 2>&1 || useradd -m -s /bin/bash karmel-test
 install -m 0644 "$SRC/tests/vm/files/49-karmel-test.rules" /etc/polkit-1/rules.d/49-karmel-test.rules
 systemctl restart polkit
 
-# make_plan.py runs as karmel-test, which cannot read /root.
+# make_plan.py and make_repair_plan.py run as karmel-test, which cannot read /root.
 install -d -m 0755 /srv/karmel-vm
 install -m 0644 "$SRC/tests/vm/make_plan.py" /srv/karmel-vm/make_plan.py
 install -m 0644 "$SRC/tests/vm/make_snap_plan.py" /srv/karmel-vm/make_snap_plan.py
+install -m 0644 "$SRC/tests/vm/make_repair_plan.py" /srv/karmel-vm/make_repair_plan.py
 
 "$SRC/scripts/dev-install-helper.sh"
 echo "provisioned: $(lsb_release -ds)"

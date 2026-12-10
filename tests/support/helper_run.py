@@ -14,10 +14,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from karmel.backends.apt import AptBackend
+from karmel.backends.apt_repair import simulate_repair
 from karmel.core.model import RemovalMode
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
-from karmel.helper.protocol import Plan, plan_from_preview
+from karmel.core.repair import plan_repair
+from karmel.helper.protocol import Plan, plan_from_preview, plan_from_repair
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -88,6 +90,13 @@ def preview_plan(root, name: str, mode=RemovalMode.REMOVE, keep=frozenset()) -> 
     item = next(i for i in backend.list_items() if i.name == name)
     preview = plan_removal(backend, item, mode, frozenset(keep), machine=MachineFacts())
     return plan_from_preview(preview)
+
+
+def repair_plan(root) -> Plan:
+    """The plan the window would send for a Repair: made from a real Repair Preview."""
+    preview = plan_repair(simulate_repair(root), MachineFacts())
+    assert not preview.refused
+    return plan_from_repair(preview)
 
 
 def valid_plan(root, name="app") -> dict:
