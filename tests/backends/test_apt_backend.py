@@ -3,7 +3,7 @@ import pytest
 from karmel.backends.apt import AptBackend
 from karmel.backends.base import ScanCancelled
 from karmel.core.model import Source
-from tests.support.apt_root import desktop_entry
+from tests.support.apt_root import UBUNTU_MAIN, Repo, desktop_entry
 
 
 def test_lists_installed_item_facts(apt_root):
@@ -94,3 +94,23 @@ def test_simulate_and_execute_are_not_implemented_yet(apt_root):
 
 def test_backend_is_unavailable_without_a_dpkg_database(tmp_path):
     assert AptBackend(tmp_path).is_available() is False
+
+
+def test_reports_the_repositories_offering_the_installed_version(apt_root):
+    apt_root.add_installed("htop", repos=(UBUNTU_MAIN, Repo(component="universe")))
+    apt_root.add_installed("local-tool")
+
+    items = {i.name: i for i in AptBackend(apt_root.build()).list_items()}
+
+    assert {(r.origin, r.archive, r.component, r.signed) for r in items["htop"].apt_repos} == {
+        ("Ubuntu", "noble", "main", True), ("Ubuntu", "noble", "universe", True),
+    }
+    assert items["local-tool"].apt_repos == ()  # only dpkg's own record of it
+
+
+def test_reports_an_unsigned_repository_as_unsigned(apt_root):
+    apt_root.add_installed("tool", repos=(Repo(site="evil.test", origin="Evil", signed=False),))
+
+    (item,) = AptBackend(apt_root.build()).list_items()
+
+    assert [(r.origin, r.site, r.signed) for r in item.apt_repos] == [("Evil", "evil.test", False)]

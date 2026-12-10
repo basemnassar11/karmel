@@ -7,7 +7,23 @@ from dataclasses import dataclass
 from gi.repository import GLib
 
 from karmel.core.model import InstalledItem
+from karmel.core.trust import TrustLevel, rate
 from karmel.i18n import _
+
+TRUST_NOTE = _(
+    "Trust ratings are a heuristic based on where software came from and whether it "
+    "is intact. They are not a malware scan. Ratings are worked out on this computer "
+    "and your software list is never sent anywhere."
+)
+
+
+def trust_label(level: TrustLevel) -> str:
+    return {
+        TrustLevel.TRUSTED: _("Trusted"),
+        TrustLevel.LIKELY_SAFE: _("Likely safe"),
+        TrustLevel.UNVERIFIED: _("Unverified"),
+        TrustLevel.RISKY: _("Risky"),
+    }[level]
 
 
 @dataclass(frozen=True)
@@ -15,6 +31,14 @@ class RowText:
     title: str
     subtitle: str
     size: str
+    trust: str
+
+
+@dataclass(frozen=True)
+class DetailsText:
+    title: str
+    rating: str
+    evidence: tuple[str, ...]
 
 
 def describe(item: InstalledItem) -> RowText:
@@ -23,4 +47,14 @@ def describe(item: InstalledItem) -> RowText:
         title=item.name,
         subtitle=" · ".join((item.version, item.source.label, how)),
         size=GLib.format_size(item.installed_size),
+        trust=trust_label(rate(item).level),
+    )
+
+
+def details(item: InstalledItem) -> DetailsText:
+    rating = rate(item)
+    return DetailsText(
+        title=item.name,
+        rating=trust_label(rating.level),
+        evidence=tuple(e.text for e in rating.evidence),
     )

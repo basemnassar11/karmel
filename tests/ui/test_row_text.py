@@ -1,5 +1,9 @@
-from karmel.core.model import InstalledItem, Source
-from karmel.ui.row_text import describe
+from karmel.core.model import AptRepo, InstalledItem, Source
+from karmel.ui.row_text import TRUST_NOTE, describe, details
+
+
+UBUNTU_MAIN = AptRepo("Ubuntu", "noble", "main", "archive.ubuntu.com", True)
+VENDOR = AptRepo("Vendor", "stable", "main", "repo.vendor.example", True)
 
 
 def item(**kw):
@@ -23,3 +27,26 @@ def test_row_says_when_an_item_is_only_a_dependency():
 
     assert "Installed as a dependency" in row.subtitle
     assert "Explicitly installed" not in row.subtitle
+
+
+def test_row_shows_the_trust_rating():
+    assert describe(item()).trust == "Unverified"  # no repository offers it
+    assert describe(item(apt_repos=(UBUNTU_MAIN,))).trust == "Trusted"
+    assert describe(item(apt_repos=(UBUNTU_MAIN, VENDOR))).trust == "Likely safe"
+
+
+def test_details_list_every_evidence_line_with_the_rating():
+    text = details(item(apt_repos=(UBUNTU_MAIN, VENDOR)))
+
+    assert text.rating == "Likely safe"
+    assert len(text.evidence) == 2
+    assert "Ubuntu archive" in text.evidence[0]
+    assert "third-party" in text.evidence[1]
+
+
+def test_the_note_says_heuristic_not_malware_scan_and_nothing_is_sent():
+    note = TRUST_NOTE
+
+    assert "heuristic" in note
+    assert "not a malware scan" in note
+    assert "never sent" in note

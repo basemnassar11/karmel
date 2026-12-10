@@ -8,7 +8,7 @@ from karmel.core.classification import is_application
 from karmel.core.inventory import Inventory
 from karmel.core.model import InstalledItem
 from karmel.i18n import _
-from karmel.ui.row_text import describe
+from karmel.ui.row_text import TRUST_NOTE, describe, details
 from karmel.ui.scan_worker import ScanWorker
 
 
@@ -63,8 +63,37 @@ class MainWindow(Adw.ApplicationWindow):
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", self._setup_row)
         factory.connect("bind", self._bind_row)
-        listview = Gtk.ListView(model=Gtk.NoSelection(model=self._model), factory=factory)
-        return Gtk.ScrolledWindow(child=listview, vexpand=True)
+        self._selection = Gtk.SingleSelection(model=self._model, autoselect=False, can_unselect=True)
+        self._selection.connect("notify::selected-item", self._show_details)
+        listview = Gtk.ListView(model=self._selection, factory=factory)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(Gtk.ScrolledWindow(child=listview, vexpand=True))
+        page.append(self._build_details())
+        return page
+
+    def _build_details(self) -> Gtk.Widget:
+        self._details_title = Gtk.Label(xalign=0, halign=Gtk.Align.START)
+        self._details_title.add_css_class("heading")
+        self._details_evidence = Gtk.Label(xalign=0, halign=Gtk.Align.START, wrap=True,
+                                          selectable=True)
+        note = Gtk.Label(label=TRUST_NOTE, xalign=0, halign=Gtk.Align.START, wrap=True)
+        note.add_css_class("dim-label")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12,
+                      margin_bottom=12, margin_start=12, margin_end=12)
+        for w in (self._details_title, self._details_evidence, note):
+            box.append(w)
+        self._show_details()
+        return box
+
+    def _show_details(self, *_args) -> None:
+        obj = self._selection.get_selected_item()
+        if obj is None:
+            self._details_title.set_label(_("Select an item to see why it has its Trust Rating."))
+            self._details_evidence.set_label("")
+            return
+        text = details(obj.item)
+        self._details_title.set_label(f"{text.title}: {text.rating}")
+        self._details_evidence.set_label("\n".join(f"• {line}" for line in text.evidence))
 
     def _build_message_page(self) -> Gtk.Widget:
         self._message = Adw.StatusPage()
@@ -84,20 +113,24 @@ class MainWindow(Adw.ApplicationWindow):
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         text.append(title)
         text.append(subtitle)
+        trust = Gtk.Label(halign=Gtk.Align.END)
         size = Gtk.Label(halign=Gtk.Align.END)
         size.add_css_class("dim-label")
         row = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
         row.append(text)
+        row.append(trust)
         row.append(size)
         list_item.set_child(row)
 
     def _bind_row(self, _factory, list_item):
         row = list_item.get_child()
         text, size = row.get_first_child(), row.get_last_child()
+        trust = text.get_next_sibling()
         title, subtitle = text.get_first_child(), text.get_last_child()
         described = describe(list_item.get_item().item)
         title.set_label(described.title)
         subtitle.set_label(described.subtitle)
+        trust.set_label(described.trust)
         size.set_label(described.size)
 
     def _matches(self, obj: ItemObject) -> bool:

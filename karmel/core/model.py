@@ -21,6 +21,17 @@ class Source(enum.Enum):
 
 
 @dataclass(frozen=True)
+class AptRepo:
+    """One configured repository that offers an installed deb's exact version."""
+
+    origin: str  # the Release file's Origin, e.g. "Ubuntu", "UbuntuESMApps", "LP-PPA-owner-name"
+    archive: str  # suite, e.g. "noble-security"
+    component: str  # e.g. "main", "universe"
+    site: str  # host name, e.g. "ppa.launchpadcontent.net"
+    signed: bool  # apt verified the repository's signature
+
+
+@dataclass(frozen=True)
 class InstalledItem:
     """One unit installed by exactly one Source, with the facts backends report."""
 
@@ -32,3 +43,6 @@ class InstalledItem:
     # Facts for Application classification; the core decides what they mean.
     has_visible_launcher: bool = False
     in_os_install: bool = False  # present in the installer's initial package status
+    # Provenance facts for Trust (APT only): the repositories offering this exact
+    # version. Empty means a local .deb or a repository that was removed.
+    apt_repos: tuple[AptRepo, ...] = ()
