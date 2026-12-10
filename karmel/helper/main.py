@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from karmel.backends.apt import AptBackend
+from karmel.backends.apt_health import describe_problem
 from karmel.backends.base import SimulationCancelled
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
@@ -112,6 +113,17 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
     if channel.cancel_requested():
         return _cancelled(channel)
 
+    # The lock first: another program mid-install looks like an interrupted dpkg.
+    try:
+        system.probe_lock()
+    except LockBusy:
+        return _finish(channel, Exit.LOCK_BUSY, "lock_busy",
+                       "Another program is installing or removing software. Nothing was changed.")
+    if problem := describe_problem(system.root):
+        return _finish(channel, Exit.REFUSED, "broken",
+                       "The package system is not in a state to change safely. Nothing was changed.",
+                       state=problem)
+
     try:
         sim = backend.simulate(
             installed[name], plan.mode, frozenset(plan.mark_explicit),
@@ -131,12 +143,6 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
                        "The system changed since the Preview. Nothing was changed.")
     if channel.cancel_requested():
         return _cancelled(channel)
-    try:
-        system.probe_lock()
-    except LockBusy:
-        return _finish(channel, Exit.LOCK_BUSY, "lock_busy",
-                       "Another program is installing or removing software. Nothing was changed.")
-
     # From here the system changes; cancel is refused until the step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
     expected = {i.name for i in removing}
@@ -151,12 +157,12 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
     except LockBusy:
         return _finish(channel, Exit.LOCK_BUSY, "lock_busy",
                        "Another program is installing or removing software.",
-                       state=_state(backend, expected))
+                       state=_state(system.root, backend, expected))
     except Exception as error:
         code, status = (Exit.INTERRUPTED, "interrupted") if started and not isinstance(
             error, NotStarted) else (Exit.FAILED, "failed")
         return _finish(channel, code, status, f"The removal did not finish: {error}",
-                       state=_state(backend, expected))
+                       state=_state(system.root, backend, expected))
 
     # Success only once the packages are really gone.
     channel.emit("phase", phase="verifying", cancellable=False)
@@ -164,7 +170,7 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
     if remaining:
         return _finish(channel, Exit.FAILED, "failed",
                        "The removal finished but some packages are still installed.",
-                       state=_state(backend, expected))
+                       state=_state(system.root, backend, expected))
     return _finish(channel, Exit.OK, "done", "Removed.", removed=sorted(expected),
                    marked_explicit=kept,
                    space_freed=max(shutil.disk_usage(system.root).free - free_before, 0))
@@ -178,15 +184,20 @@ def _machine(system: AptSystem) -> MachineFacts:
     return read_machine_facts(system.root, environ={})
 
 
-def _state(backend: AptBackend, expected: set[str]) -> str:
+def _state(root, backend: AptBackend, expected: set[str]) -> str:
     """Where the system stands, in plain words, for a result that is not a success."""
     try:
         left = sorted(backend.installed_items(expected))
+        problem = describe_problem(root)
     except Exception:
         return "The state of the packages could not be read; run Repair."
     if len(left) == len(expected):
-        return "Nothing was removed."
-    return f"Partly removed. Still installed: {', '.join(left)}." if left else "Everything was removed."
+        what = "Nothing was removed."
+    elif left:
+        what = f"Partly removed. Still installed: {', '.join(left)}."
+    else:
+        what = "Everything was removed."
+    return f"{what} {problem}".strip()
 
 
 if __name__ == "__main__":

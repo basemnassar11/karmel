@@ -40,6 +40,18 @@ def test_a_busy_lock_offers_to_try_again():
     assert "Another program" in text.description
 
 
+def test_a_broken_package_system_says_nothing_changed_and_describes_its_state():
+    text = result_text(Outcome(
+        OutcomeKind.BROKEN, "The package system is not in a state to change safely. Nothing was changed.",
+        state="A package change was interrupted part way through: htop. Run Repair to fix this."))
+
+    assert text.title == "The package system needs repair"
+    assert not text.retry and not text.replan
+    assert "Nothing was changed" in text.description
+    assert "interrupted part way through: htop" in text.description
+    assert "Run Repair" in text.description
+
+
 def test_a_refusal_shows_the_helpers_reason_and_that_nothing_changed():
     text = result_text(Outcome(OutcomeKind.REFUSED, "ghost is not installed."))
 
