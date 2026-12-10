@@ -6,12 +6,20 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from karmel.core.model import LeftoverEntry, Preview
+from karmel.core.model import CleanupKind, CleanupStep, LeftoverEntry, Preview
 from karmel.i18n import _
 
 ORPHANS_HEADING = _("Removed along with it")
 DEPENDENTS_HEADING = _("These apps will also be removed")
 LEFTOVERS_HEADING = _("Leftover User Data")
+CLEANUP_HEADING = _("Cleanup")
+
+_STEP_TITLES = {
+    CleanupKind.UNUSED_PACKAGES: _("Remove unused packages"),
+    CleanupKind.LEFTOVER_CONFIG: _("Remove leftover configuration"),
+    CleanupKind.PACKAGE_CACHE: _("Clear the package cache"),
+    CleanupKind.LAUNCHERS_AND_ICONS: _("Remove its launcher, autostart entry and unused icons"),
+}
 
 
 @dataclass(frozen=True)
@@ -41,10 +49,10 @@ def refusal_lines(preview: Preview) -> list[str]:
 
 
 def file_lines(preview: Preview) -> list[str]:
-    """One line per file or directory the Removal takes, saying whether it goes to the Trash."""
+    """One line per file or directory the item itself is, saying whether it goes to the Trash."""
     return [
         f"{f.path} " + (_("(moved to Trash; empty Trash to free it)") if f.to_trash else _("(deleted)"))
-        for f in (*preview.files, *preview.cleanup_files)
+        for f in preview.files
     ]
 
 
@@ -55,3 +63,16 @@ def space_text(preview: Preview) -> str:
 def leftover_text(entry: LeftoverEntry) -> tuple[str, str]:
     """Title and subtitle of a Leftover User Data row: the full path, then the size."""
     return str(entry.path), GLib.format_size(entry.size)
+
+
+def cleanup_step_text(step: CleanupStep) -> tuple[str, str]:
+    """Title and subtitle of a Cleanup Step row; a skipped step says why instead of what."""
+    title = _STEP_TITLES[step.kind]
+    if step.skipped:
+        why = " ".join(f"{h.item.name}: {' '.join(h.reasons)}" for h in step.protected_hits)
+        return title, _("Skipped. {why}").format(why=why)
+    if not step.entries:
+        return title, _("Nothing to remove")
+    # ponytail: no ngettext until translations start.
+    count = _("1 item") if len(step.entries) == 1 else _("{n} items").format(n=len(step.entries))
+    return title, _("{count}, {size}").format(count=count, size=GLib.format_size(step.size))

@@ -189,6 +189,14 @@ class FileRemoval:
 
 
 @dataclass(frozen=True)
+class CleanupEntry:
+    """One thing a Cleanup Step would remove: a package name or a file name."""
+
+    name: str
+    size: int  # bytes
+
+
+@dataclass(frozen=True)
 class Simulation:
     """What a Source's own resolver says a Removal would do. Nothing was changed.
 
@@ -209,6 +217,10 @@ class Simulation:
     cleanup_files: tuple[FileRemoval, ...] = ()  # its launcher, autostart entry and icons
     refresh_caches: bool = False  # refresh the desktop and icon caches afterwards
     cannot_remove: str = ""  # why the item is listed but never removed; "" when it can be
+    # APT's Cleanup Step candidates, as they stand once this Removal has happened.
+    unused_packages: tuple[InstalledItem, ...] = ()  # autoremovable before this Operation
+    leftover_config: tuple[InstalledItem, ...] = ()  # in dpkg's "rc" state before this Operation
+    cached_files: tuple[CleanupEntry, ...] = ()  # downloaded package files
 
 
 @dataclass(frozen=True)
@@ -226,6 +238,41 @@ class LeftoverEntry:
     path: Path
     size: int  # bytes
     ticked: bool  # pre-ticked: only under "Remove completely"
+
+
+class CleanupKind(enum.Enum):
+    """The APT Cleanup Steps, in the order the Preview lists them."""
+
+    UNUSED_PACKAGES = "Unused Packages"
+    LEFTOVER_CONFIG = "Leftover configuration"
+    PACKAGE_CACHE = "Package cache"
+    LAUNCHERS_AND_ICONS = "Launchers and icons"  # AppImage and Manual Install
+
+
+@dataclass(frozen=True)
+class CleanupStep:
+    """One Cleanup Step in the Preview, with its own checkbox.
+
+    protected_hits: Protected Items the step would take; any hit skips the step
+    (the rest of the Operation still runs).
+    """
+
+    kind: CleanupKind
+    entries: tuple[CleanupEntry, ...]
+    protected_hits: tuple[ProtectedHit, ...] = ()
+
+    @property
+    def skipped(self) -> bool:
+        return bool(self.protected_hits)
+
+    @property
+    def ticked(self) -> bool:
+        """Ticked by default, unless the step is skipped."""
+        return not self.skipped
+
+    @property
+    def size(self) -> int:
+        return sum(e.size for e in self.entries)
 
 
 @dataclass(frozen=True)
@@ -249,6 +296,7 @@ class Preview:
     cleanup_files: tuple[FileRemoval, ...] = ()
     refresh_caches: bool = False
     cannot_remove: str = ""
+    cleanup_steps: tuple[CleanupStep, ...] = ()
 
     @property
     def refused(self) -> bool:

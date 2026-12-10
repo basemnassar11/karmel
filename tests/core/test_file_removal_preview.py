@@ -2,7 +2,7 @@
 
 from karmel.backends.appimage import AppImageBackend
 from karmel.backends.manual import ManualInstallBackend
-from karmel.core.model import RemovalMode
+from karmel.core.model import CleanupKind, RemovalMode
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
 
@@ -185,3 +185,21 @@ def test_usr_local_items_are_listed_but_cannot_be_removed(fs):
         assert p.cannot_remove == "Can't be removed safely: no record of what it installed"
         assert p.refused
         assert p.files == () and p.cleanup_files == () and not p.refresh_caches
+
+
+def test_launcher_and_icon_cleanup_is_one_ticked_cleanup_step(fs):
+    app = fs.appimage("~/Applications/Krita.AppImage")
+    launcher = fs.launcher("~/.local/share/applications/krita.desktop", exec_=str(app))
+
+    p = preview(AppImageBackend(fs.home, root=fs.root), "Krita")
+
+    [step] = p.cleanup_steps
+    assert step.kind is CleanupKind.LAUNCHERS_AND_ICONS
+    assert [e.name for e in step.entries] == [str(launcher)]
+    assert step.ticked and not step.skipped
+
+
+def test_nothing_to_clean_up_means_no_cleanup_step(fs):
+    fs.appimage("~/Downloads/tool.AppImage")
+
+    assert preview(AppImageBackend(fs.home, root=fs.root), "tool").cleanup_steps == ()
