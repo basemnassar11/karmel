@@ -138,3 +138,12 @@ def test_the_old_snap_revisions_step_warns_that_those_snaps_cannot_roll_back():
     assert title == "Old versions of other snaps"
     assert subtitle == ("1 item, 1.0\u00a0kB Those snaps cannot roll back to an earlier version "
                         "afterwards.")
+
+
+def test_left_behind_step_row_counts_entries_and_an_entry_shows_no_size():
+    one = CleanupStep(CleanupKind.LEFT_BEHIND, (CleanupEntry("/etc/x", 0, "Service link"),))
+    two = CleanupStep(CleanupKind.LEFT_BEHIND, one.entries * 2)
+
+    assert cleanup_step_text(one) == ("Remove left-behind entries", "1 item")
+    assert cleanup_step_text(two) == ("Remove left-behind entries", "2 items")
+    assert cleanup_entry_text(one.entries[0]) == ("/etc/x", "Service link")

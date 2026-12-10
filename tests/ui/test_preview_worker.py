@@ -73,3 +73,19 @@ def test_planning_can_be_cancelled():
     _, outcome = run_until_finished(start)
 
     assert outcome == ["cancelled"]
+
+
+def test_the_system_root_reaches_planning(tmp_path):
+    def start(finish):
+        done = finish("done")
+        w = PreviewWorker(FakeBackend(), ITEM, RemovalMode.REMOVE, frozenset(), machine=MachineFacts(),
+                          system_root=tmp_path, on_progress=lambda d, t: None,
+                          on_done=lambda p: (previews.append(p), done()),
+                          on_cancelled=finish("cancelled"), on_failed=finish("failed"))
+        w.start()
+        return w
+
+    previews = []
+    run_until_finished(start)
+
+    assert previews[0].cleanup_steps[-1].kind.name == "LEFT_BEHIND"

@@ -41,6 +41,13 @@ class FsTree:
         text = f"[Desktop Entry]\nType=Application\nName=Fixture\nExec={exec_}\n{extra}"
         return self.file(path, text.encode())
 
+    def symlink(self, path: str | Path, target: str) -> Path:
+        """Create a symlink; the target is stored as given (absolute means inside the fake root)."""
+        p = self._resolve(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.symlink_to(target)
+        return p
+
     def dpkg_owns(self, *paths: str) -> None:
         """Record paths as owned by a package, in dpkg's info/*.list format."""
         info = self.root / "var/lib/dpkg/info"

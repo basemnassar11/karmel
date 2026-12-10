@@ -21,6 +21,7 @@ _STEP_TITLES = {
     CleanupKind.LAUNCHERS_AND_ICONS: _("Remove its launcher, autostart entry and unused icons"),
     CleanupKind.UNUSED_RUNTIMES: _("Remove unused runtimes"),
     CleanupKind.OLD_SNAP_REVISIONS: _("Old versions of other snaps"),
+    CleanupKind.LEFT_BEHIND: _("Remove left-behind entries"),
 }
 
 
@@ -81,6 +82,8 @@ def leftover_text(entry: LeftoverEntry) -> tuple[str, str]:
 def cleanup_entry_text(entry: CleanupEntry) -> tuple[str, str]:
     """Title and subtitle of a Cleanup Step's entry: the name, then its detail and size."""
     size = GLib.format_size(entry.size)
+    if entry.detail and not entry.size:
+        return entry.name, entry.detail  # a link or entry has no size worth showing
     return entry.name, f"{entry.detail} \u00b7 {size}" if entry.detail else size
 
 
@@ -94,6 +97,8 @@ def cleanup_step_text(step: CleanupStep) -> tuple[str, str]:
         return title, _("Nothing to remove")
     # ponytail: no ngettext until translations start.
     count = _("1 item") if len(step.entries) == 1 else _("{n} items").format(n=len(step.entries))
+    if step.kind is CleanupKind.LEFT_BEHIND:
+        return title, count
     text = _("{count}, {size}").format(count=count, size=GLib.format_size(step.size))
     if step.kind is CleanupKind.OLD_SNAP_REVISIONS:
         text += " " + _("Those snaps cannot roll back to an earlier version afterwards.")

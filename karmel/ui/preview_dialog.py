@@ -103,7 +103,7 @@ class PreviewDialog(Adw.Dialog):
         self._stack.set_visible_child_name("working")
         worker = PreviewWorker(
             self._backend, self._item, self._mode, frozenset(self._keep), self._machine,
-            inventory=self._inventory, home=Path.home(),
+            inventory=self._inventory, home=Path.home(), system_root=Path("/"),
             on_progress=lambda d, t: self._current(worker) and self._progress.set_fraction(d / t),
             on_done=lambda p: self._current(worker) and self._show(p),
             on_cancelled=lambda: None,

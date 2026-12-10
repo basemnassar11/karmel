@@ -251,6 +251,25 @@ class LeftoverEntry:
     ticked: bool  # pre-ticked: only under "Remove completely"
 
 
+class LeftBehindKind(enum.Enum):
+    SYSTEMD_LINK = "Service link"
+    AUTOSTART = "Autostart entry"
+    MIME_ASSOCIATION = "File association"
+
+
+@dataclass(frozen=True)
+class LeftBehindEntry:
+    """A Left-behind Entry: dangling, not owned by any package, never a mask.
+
+    path: the link, autostart file or mimeapps.list that holds it.
+    detail: for a file association, "<mime type>: <missing launcher id>"; else "".
+    """
+
+    kind: LeftBehindKind
+    path: Path
+    detail: str = ""
+
+
 class CleanupKind(enum.Enum):
     """The Cleanup Steps, in the order the Preview lists them."""
 
@@ -260,6 +279,7 @@ class CleanupKind(enum.Enum):
     LAUNCHERS_AND_ICONS = "Launchers and icons"  # AppImage and Manual Install
     UNUSED_RUNTIMES = "Unused runtimes"  # Flatpak
     OLD_SNAP_REVISIONS = "Old versions of other snaps"
+    LEFT_BEHIND = "Left-behind Entries"  # any Source
 
 
 @dataclass(frozen=True)
