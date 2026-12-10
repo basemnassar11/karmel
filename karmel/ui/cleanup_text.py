@@ -45,7 +45,10 @@ def cleanup_result_text(outcome: Outcome) -> ResultText:
     if kind is OutcomeKind.DONE:
         freed = (_("{size} was freed.").format(size=GLib.format_size(outcome.space_freed))
                  if outcome.space_freed > 0 else _("No space was freed."))
-        return ResultText(_("Cleaned up"), "\n".join([freed, *(step_line(s) for s in outcome.steps)]))
+        lines = [freed, *(step_line(s) for s in outcome.steps)]
+        if outcome.stopped_after:
+            lines.append(_("Stopped by you after step {n}. The steps after it did not run.").format(n=outcome.stopped_after))
+        return ResultText(_("Cleaned up"), "\n".join(lines))
     if kind is OutcomeKind.CHANGED:
         return ResultText(
             _("The system changed"),

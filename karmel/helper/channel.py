@@ -14,8 +14,9 @@ from karmel.helper.protocol import MAX_PLAN_BYTES, PlanRejected, encode_event
 
 
 class Channel:
-    def __init__(self, in_fd: int = 0, out_fd: int = 1):
+    def __init__(self, in_fd: int = 0, out_fd: int = 1, wait: float = 0):
         self._in = in_fd
+        self._wait = wait  # test mode only: how long a poll waits for a cancel request, so a test can time one
         self._buffer = b""
         self._eof = False
         self._cancelled = False
@@ -68,7 +69,7 @@ class Channel:
         """Read more into the buffer; False at end of input or when nothing is waiting."""
         if self._eof:
             return False
-        if not block and not select.select([self._in], [], [], 0)[0]:
+        if not block and not select.select([self._in], [], [], self._wait)[0]:
             return False
         chunk = os.read(self._in, 65536)
         if not chunk:

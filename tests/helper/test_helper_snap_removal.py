@@ -74,6 +74,9 @@ def test_old_revisions_of_other_snaps_are_removed_one_revision_at_a_time(tmp_pat
     ]
     assert snapd.old_revisions == []
     assert [s["revision"] for s in snapd.snaps if s["name"] == "other"] == ["42"]  # current one stays
+    summary = {s["name"]: s for s in result.result["steps"]}["old_snap_revisions"]  # in the summary, with its space
+    assert summary["outcome"] == "done" and sorted(summary["cleaned"]) == ["other 40", "other 41"]
+    assert isinstance(summary["space_freed"], int)
 
 
 def test_an_unticked_cleanup_step_leaves_the_old_revisions(tmp_path, snapd):
@@ -117,10 +120,13 @@ def test_a_failing_revision_fails_the_step_but_not_the_removal(tmp_path, snapd):
     assert "bitwarden" not in names(snapd)
     steps = {e["name"]: e for e in result.events if e["event"] == "step"}
     assert steps["remove"]["outcome"] == "done"
-    failed = steps[CleanupKind.OLD_SNAP_REVISIONS.value]
+    failed = steps["old_snap_revisions"]
     assert failed["outcome"] == "failed"
     assert "other 41" in failed["reason"] and "disk on fire" in failed["reason"]
     assert [s["revision"] for s in snapd.old_revisions] == ["41"]  # revision 40 still went
+    (entry,) = read_history(tmp_path / "var/lib/karmel/history.jsonl")  # the History says why, and what did go
+    record = next(s for s in entry.steps if s.name == "old_snap_revisions")
+    assert "disk on fire" in record.reason and record.cleaned == ("other 40",)
 
 
 # -- History ---------------------------------------------------------------------------------
@@ -133,7 +139,7 @@ def test_the_removal_and_its_cleanup_step_are_recorded_in_history(tmp_path, snap
     assert entry.items == ("bitwarden",)
     assert entry.status == "done"
     assert [(s.name, s.outcome) for s in entry.steps] == [
-        ("remove", "done"), (CleanupKind.OLD_SNAP_REVISIONS.value, "done")]
+        ("remove", "done"), ("old_snap_revisions", "done")]
 
 
 # -- refusals: nothing may be POSTed --------------------------------------------------------

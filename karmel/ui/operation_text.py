@@ -83,6 +83,8 @@ def result_text(outcome: Outcome) -> ResultText:
                  if outcome.space_freed > 0 else _("No space was freed."))
         # The Removal is done whatever its Cleanup Steps did; each step says what it did.
         lines = [f"{removed} {freed}", *(step_line(s) for s in outcome.steps)]
+        if outcome.stopped_after:
+            lines.append(_("Stopped by you after step {n}. The steps after it did not run.").format(n=outcome.stopped_after))
         if outcome.trashed:
             lines.append(_("Leftover User Data: moved to Trash; empty Trash to free it."))
         if outcome.files_trashed:

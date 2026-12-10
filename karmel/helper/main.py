@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import pwd
 import re
-import shutil
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -27,13 +26,15 @@ from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStar
 from karmel.helper.channel import Channel
 from karmel.helper.cleanup import previewed_sets, run_steps
 from karmel.helper.left_behind_cleanup import TEST_SYSTEMCTL_VAR, Commands
-from karmel.helper.ops import HISTORY_NOTE, Run, TRASH_NOTE, UserSide, cancelled, changed, finish, machine_facts, run_left_behind, step, trash_user_data
+from karmel.helper.ops import HISTORY_NOTE, Run, TRASH_NOTE, UserSide, cancelled, changed, end, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import ACTIONS, LEFT_BEHIND_STEP, Exit, PlanRejected, parse_plan
 from karmel.helper.snap_removal import remove_snap
+from karmel.helper.space import APT_DIRS, free_space, under
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryUser, HistoryWriter, history_path
 
 TEST_ROOT_VAR = "KARMEL_HELPER_TEST_ROOT"
+TEST_CANCEL_WAIT_VAR = "KARMEL_HELPER_TEST_CANCEL_WAIT"  # test mode only: seconds each cancel poll waits
 TEST_HOME_VAR = "KARMEL_HELPER_TEST_HOME"  # test mode only: a fake home folder
 _UID_RE = re.compile(r"[0-9]{1,9}")
 
@@ -73,7 +74,8 @@ def resolve_run_mode(euid: int, environ: Mapping[str, str], real_uid: int | None
 
 
 def main(argv: list[str], environ: Mapping[str, str] = os.environ) -> int:
-    channel = Channel()
+    # Test mode only (it is refused as root): the tests time a cancel request by making each poll wait for one.
+    channel = Channel(wait=float(environ.get(TEST_CANCEL_WAIT_VAR, 0)) if TEST_ROOT_VAR in environ else 0)
     try:
         code = _run(argv, environ, channel)
     except PlanRejected as rejected:
@@ -189,7 +191,7 @@ def _remove(run: Run) -> Exit:
     # From here the system changes; cancel is refused until the step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
     expected = {i.name for i in removing}
-    free_before = shutil.disk_usage(system.root).free
+    free_before = free_space(under(system.root, APT_DIRS), system.root)
     previewed = previewed_sets(sim)
     started = False
     history.begin()  # from here on, a record on disk says the system may be changing
@@ -218,7 +220,7 @@ def _remove(run: Run) -> Exit:
     # Success only once the packages are really gone.
     channel.emit("phase", phase="verifying", cancellable=False)
     remaining = sorted(set(backend.installed_items(expected)))
-    freed = max(shutil.disk_usage(system.root).free - free_before, 0)
+    freed = max(free_space(under(system.root, APT_DIRS), system.root) - free_before, 0)
     if remaining:
         reason = "The removal finished but some packages are still installed."
         state = _state(system.root, backend, expected)
@@ -227,21 +229,21 @@ def _remove(run: Run) -> Exit:
         return finish(channel, Exit.FAILED, "failed", reason, state=state)
     step(channel, history, "remove", "done", freed)
     # The ticked Cleanup Steps, then the ticked Leftover User Data: the Removal is done whatever they do.
-    steps = []
-    if plan.steps:
+    # A cancel is honoured between steps: the Removal is done, the steps after the stop do not run.
+    steps, stopped = [], channel.cancel_requested()
+    if plan.steps and not stopped:
         channel.emit("phase", phase="cleaning", cancellable=False)
-        steps = run_steps(
+        steps, stopped = run_steps(
             plan.steps, system, backend, machine_facts(run), previewed,
             lambda r: step(channel, history, r.name, r.outcome, r.space_freed, r.reason, r.cleaned),
-            lambda done, total: channel.emit("progress", done=done, total=total))
-    if LEFT_BEHIND_STEP in plan.steps:
+            lambda done, total: channel.emit("progress", done=done, total=total), channel.cancel_requested)
+    if LEFT_BEHIND_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
         steps.append(run_left_behind(run))
-    trashed, failed = trash_user_data(user_data, run)
+    trashed, failed = ([], []) if stopped or (stopped := channel.cancel_requested()) else trash_user_data(user_data, run)
     total = max(freed + sum(r.space_freed for r in steps), 0)
-    history.finish("done", space_freed=total)
-    return finish(channel, Exit.OK, "done", "Removed.", removed=sorted(expected),
-                   marked_explicit=kept, space_freed=total, steps=[r.to_dict() for r in steps],
-                   trashed=trashed, user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
+    return end(run, "Removed.", stopped=stopped, space_freed=total, removed=sorted(expected),
+               marked_explicit=kept, steps=[r.to_dict() for r in steps],
+               trashed=trashed, user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
 
 
 def _state(root, backend: AptBackend, expected: set[str]) -> str:

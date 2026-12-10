@@ -27,8 +27,9 @@ from karmel.backends.file_removal import ICON_SUFFIXES, FilePlanner
 from karmel.backends.manual import ManualInstallBackend, package_owned
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import FileFacts, FileRemoval, InstalledItem, RemovalMode, Simulation, Source
-from karmel.helper.ops import Run, TRASH_NOTE, cancelled, changed, finish, run_left_behind, step, trash_user_data
+from karmel.helper.ops import Run, TRASH_NOTE, cancelled, changed, end, finish, run_left_behind, step, trash_user_data
 from karmel.helper.privdrop import run_as_user
+from karmel.helper.space import free_space
 from karmel.helper.protocol import LEFT_BEHIND_STEP, Exit, Plan, PlanRejected
 from karmel.helper.user_files import UnsafePath, check_leftover_path, check_on_disk, trash_paths
 
@@ -186,9 +187,9 @@ def remove_files(run: Run, tools: Path) -> Exit:
         if in_home:
             reason = _trash_as_user(user, [path], home)[str(path)]
         else:
-            before = shutil.disk_usage(path.parent).free
+            before = free_space([path.parent])
             reason = _delete(path)
-            space = max(shutil.disk_usage(path.parent).free - before, 0) if not reason else 0
+            space = max(free_space([path.parent]) - before, 0) if not reason else 0
         freed += space
         step(channel, history, kind, "failed" if reason else "done", space, reason=reason,
               home_folder=str(path) if in_home else "")
@@ -206,12 +207,13 @@ def remove_files(run: Run, tools: Path) -> Exit:
 
     cache = _refresh_everywhere(gone, home, planner, tools, user, channel, history)
     steps = []
-    if LEFT_BEHIND_STEP in plan.steps:
+    stopped = channel.cancel_requested()  # honoured between steps: the item is gone, the rest is skipped
+    if LEFT_BEHIND_STEP in plan.steps and not stopped:
         steps.append(run_left_behind(run))
-    leftover_trashed, leftover_failed = trash_user_data(user_data, run)
-    history.finish("done", space_freed=freed)
-    return finish(
-        channel, Exit.OK, "done", "Removed.", removed=[_item(plan.source, main).name], space_freed=freed,
+    leftover_trashed, leftover_failed = (
+        ([], []) if stopped or (stopped := channel.cancel_requested()) else trash_user_data(user_data, run))
+    return end(
+        run, "Removed.", stopped=stopped, space_freed=freed, removed=[_item(plan.source, main).name],
         trashed=leftover_trashed, user_data_failed=leftover_failed, files_trashed=trashed,
         files_deleted=deleted, files_failed=failed, caches_refreshed=cache == "", steps=[r.to_dict() for r in steps],
         trash_note=TRASH_NOTE if trashed or leftover_trashed else "")

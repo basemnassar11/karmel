@@ -10,15 +10,15 @@ that makes the change: still installed, no app uses it, nothing Protected, same 
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
 from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_installations
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
-from karmel.helper.ops import CHANGED, Run, TRASH_NOTE, UserSide, cancelled, changed, finish, machine_facts, run_left_behind, step, trash_user_data
+from karmel.helper.ops import CHANGED, Run, TRASH_NOTE, UserSide, cancelled, changed, end, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import FLATPAK_STEPS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult
+from karmel.helper.space import free_space
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 
 TEST_FLATPAK_VAR = "KARMEL_HELPER_TEST_FLATPAK"  # test mode only: a fake libflatpak's state file
@@ -85,14 +85,14 @@ def remove_flatpak(run: Run) -> Exit:
     steps = [StepResult.from_dict(d) for d in done["steps"]]
     for result in steps:  # the Removal is done whatever its Cleanup Steps did
         step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
-    if LEFT_BEHIND_STEP in plan.steps:
+    stopped = channel.cancel_requested()  # honoured between steps: the Removal is done, the rest is skipped
+    if LEFT_BEHIND_STEP in plan.steps and not stopped:
         steps.append(run_left_behind(run))
-    trashed, failed = trash_user_data(user_data, run)
+    trashed, failed = ([], []) if stopped or (stopped := channel.cancel_requested()) else trash_user_data(user_data, run)
     total = max(done["space_freed"] + sum(r.space_freed for r in steps), 0)
-    history.finish("done", space_freed=total)
-    return finish(channel, Exit.OK, "done", "Removed.", removed=[app_id], marked_explicit=[],
-                   space_freed=total, steps=[r.to_dict() for r in steps], trashed=trashed,
-                   user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
+    return end(run, "Removed.", stopped=stopped, space_freed=total, removed=[app_id], marked_explicit=[],
+               steps=[r.to_dict() for r in steps], trashed=trashed,
+               user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
 
 
 def _do(plan: Plan, installations, transactions, machine, remove: bool, measured: Path) -> dict:
@@ -117,7 +117,7 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
             "version": item.version, "build": item.flatpak.commit, "origin": item.flatpak.origin,
             "per_user": item.flatpak.per_user}}
 
-    free_before = _free(measured)
+    free_before = free_space([measured])
     message = ""
     try:
         backend.execute(item)
@@ -128,7 +128,7 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
     if backend.still_installed([ref], plan.per_user):  # success only once libflatpak no longer lists it
         message = message or "The removal finished but the Flatpak is still installed."
         return {"status": "failed", "message": message, "state": f"{item.name} is still installed."}
-    freed = max(_free(measured) - free_before, 0)
+    freed = max(free_space([measured]) - free_before, 0)
     steps = ([_unused_runtimes(backend, plan.per_user, sim.unused_refs, machine, measured).to_dict()]
              if UNUSED_STEP in plan.steps else [])
     return {"status": "done", "space_freed": freed, "steps": steps}
@@ -147,17 +147,13 @@ def _unused_runtimes(backend: FlatpakBackend, per_user: bool, previewed, machine
         if not items:
             return StepResult(UNUSED_STEP, "done")
         refs = [i.flatpak.ref for i in items]
-        free_before = _free(measured)
+        free_before = free_space([measured])
         backend.uninstall(refs, per_user)
         if left := backend.still_installed(refs, per_user):
             raise RuntimeError(f"Still there afterwards: {', '.join(sorted(left))}.")
-        return StepResult(UNUSED_STEP, "done", _free(measured) - free_before, cleaned=tuple(i.name for i in items))
+        return StepResult(UNUSED_STEP, "done", free_space([measured]) - free_before, cleaned=tuple(i.name for i in items))
     except Exception as error:  # any failure is this step's, reported with its reason
         return StepResult(UNUSED_STEP, "failed", reason=str(error))
-
-
-def _free(measured: Path) -> int:
-    return shutil.disk_usage(measured if measured.exists() else "/").free
 
 
 def _libflatpak(per_user: bool, test_root: Path | None, environ: Mapping[str, str]):

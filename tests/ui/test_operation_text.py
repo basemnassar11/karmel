@@ -111,3 +111,9 @@ def test_a_launcher_that_could_not_be_removed_is_named_and_the_removal_still_rea
 
     assert text.title == "Removed"
     assert "Could not remove: /home/u/.config/autostart/acme.desktop." in text.description
+
+
+def test_a_removal_the_user_stopped_between_steps_says_after_which_step():
+    text = result_text(Outcome(OutcomeKind.DONE, removed=("app",), stopped_after=2))
+
+    assert "Stopped by you after step 2. The steps after it did not run." in text.description

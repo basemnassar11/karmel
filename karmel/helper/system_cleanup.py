@@ -22,7 +22,7 @@ from karmel.core.system_cleanup import cleanup_fingerprint, simulate_cleanup
 from karmel.helper.apt_system import LockBusy
 from karmel.helper.cleanup import previewed_sets, run_steps
 from karmel.helper.flatpak_remove import SYSTEM_INSTALLATION, UNUSED_STEP, _child_env, _libflatpak, _unused_runtimes
-from karmel.helper.ops import Run, UserSide, cancelled, changed, finish, machine_facts, run_left_behind, step
+from karmel.helper.ops import Run, UserSide, cancelled, changed, end, finish, machine_facts, run_left_behind, step
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import APT_STEPS, LEFT_BEHIND_STEP, SNAP_STEPS, Exit, StepResult
 from karmel.helper.snap_removal import old_revisions_step, only_disabled, snap_socket
@@ -67,20 +67,20 @@ def system_cleanup(run: Run) -> Exit:
         step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
         results.append(result)
 
-    run_steps(plan.steps, system, apt, machine, previewed_sets(sim), record,
-              lambda done, total: channel.emit("progress", done=done, total=total))
-    if SNAP_STEPS[0] in plan.steps:
+    _, stopped = run_steps(plan.steps, system, apt, machine, previewed_sets(sim), record,
+                           lambda done, total: channel.emit("progress", done=done, total=total), channel.cancel_requested)
+    # A cancel is honoured between steps, never during one: what had finished stays done.
+    if SNAP_STEPS[0] in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
         snapd = SnapdClient(snap_socket(test_root, environ), 0.01 if test_root else 0.5)
         record(old_revisions_step(plan.old_revisions, snapd, root))
-    if UNUSED_STEP in plan.steps:
+    if UNUSED_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
         record(_unused_runtimes_everywhere(system_flatpak, sim.unused_refs, user_refs, user, test_root, environ, machine))
-    if LEFT_BEHIND_STEP in plan.steps:
+    if LEFT_BEHIND_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
         results.append(run_left_behind(run))
 
     total = max(sum(r.space_freed for r in results), 0)
-    history.finish("done", space_freed=total)  # a failed or skipped step does not undo the others
-    return finish(channel, Exit.OK, "done", "Cleaned up.", removed=[], marked_explicit=[],
-                   space_freed=total, steps=[r.to_dict() for r in results])
+    return end(run, "Cleaned up.", stopped=stopped, space_freed=total, removed=[], marked_explicit=[],
+               steps=[r.to_dict() for r in results])  # a failed or skipped step does not undo the others
 
 
 def _unused_runtimes_everywhere(system_flatpak: FlatpakBackend, system_previewed, user_previewed: list[str],

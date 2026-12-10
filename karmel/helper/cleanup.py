@@ -7,11 +7,8 @@ is skipped or fails never undoes the Removal and never stops the steps after it.
 
 from __future__ import annotations
 
-import os
-import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping
-from pathlib import Path
 
 from karmel.backends.apt import AptBackend
 from karmel.backends.apt_health import describe_problem
@@ -19,6 +16,7 @@ from karmel.core import protected
 from karmel.core.protected import MachineFacts
 from karmel.helper.apt_system import AptSystem, LockBusy
 from karmel.helper.protocol import APT_STEPS, StepResult
+from karmel.helper.space import APT_DIRS, free_space, under
 
 
 def previewed_sets(sim) -> dict[str, frozenset[str]]:
@@ -32,17 +30,20 @@ def previewed_sets(sim) -> dict[str, frozenset[str]]:
 def run_steps(
     steps: Iterable[str], system: AptSystem, backend: AptBackend, machine: MachineFacts,
     previewed: Mapping[str, frozenset[str]], record: Callable[[StepResult], None],
-    progress: Callable[[int, int], None],
-) -> list[StepResult]:
-    """Run the ticked steps in their fixed order, calling record(result) as each finishes."""
+    progress: Callable[[int, int], None], stop: Callable[[], bool] = lambda: False,
+) -> tuple[list[StepResult], bool]:
+    """Run the ticked steps in their fixed order, calling record(result) as each finishes. `stop` is asked
+    before each step, never during one; True ends the run there. Returns the results and whether it stopped."""
     ticked = set(steps)
     results = []
     for name in APT_STEPS:
         if name in ticked:
+            if stop():
+                return results, True
             result = _run_one(name, system, backend, machine, previewed, progress)
             record(result)
             results.append(result)
-    return results
+    return results, False
 
 
 def _candidates(backend: AptBackend, name: str, previewed: Mapping[str, frozenset[str]]):
@@ -70,7 +71,7 @@ def _run_one(name, system, backend, machine, previewed, progress) -> StepResult:
                 f"{', '.join(h.item.name for h in hits)}."))
         if not names:
             return StepResult(name, "done")
-        free_before = free_space(system.root)
+        free_before = free_space(under(system.root, APT_DIRS), system.root)
         if name == "unused_packages":
             system.remove_unused(set(names), progress)
         elif name == "leftover_config":
@@ -79,7 +80,7 @@ def _run_one(name, system, backend, machine, previewed, progress) -> StepResult:
             system.clean_cache()
         if left := set(names) & set(_candidates(backend, name, previewed)[1]):
             raise RuntimeError(f"Still there afterwards: {', '.join(sorted(left))}.")
-        return StepResult(name, "done", free_space(system.root) - free_before, cleaned=names)
+        return StepResult(name, "done", free_space(under(system.root, APT_DIRS), system.root) - free_before, cleaned=names)
     except Exception as error:  # any failure is this step's, reported with its reason
         return StepResult(name, "failed", reason=_reason(error))
 
@@ -91,13 +92,3 @@ def _reason(error: Exception) -> str:
         lines = error.stderr.decode(errors="replace").strip().splitlines()
         return lines[-1] if lines else str(error)
     return str(error)
-
-
-def free_space(root: Path) -> int:
-    """Free bytes on the filesystems the APT steps touch (/usr and /var), each counted once."""
-    free = {}
-    for sub in ("usr", "var"):
-        path = root / sub
-        if path.exists():
-            free[os.stat(path).st_dev] = shutil.disk_usage(path).free
-    return sum(free.values()) if free else shutil.disk_usage(root).free

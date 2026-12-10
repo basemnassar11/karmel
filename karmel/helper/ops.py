@@ -59,6 +59,19 @@ def finish(channel: Channel, code: Exit, status: str, message: str, **fields) ->
     return code
 
 
+def end(run: Run, message: str, *, stopped: bool = False, space_freed: int = 0, note: str = "", **fields) -> Exit:
+    """The Operation's last word. `stopped`: the user asked to stop and it did, between steps; what had
+    finished stays done, the steps after it did not run, and the History says after which step."""
+    history = run.history
+    if stopped:
+        history.finish("stopped", note, space_freed)  # stopped_after_step is the steps done so far
+        fields["stopped_after"] = history.steps_done
+        message = f"{message} Stopped by you after step {history.steps_done}: the steps after it did not run."
+    else:
+        history.finish("done", note, space_freed)
+    return finish(run.channel, Exit.OK, "done", f"{message} {note}".strip(), space_freed=space_freed, **fields)
+
+
 def changed(channel: Channel, history: HistoryWriter) -> Exit:
     """The system is not what the Preview showed: nothing was changed, and the History says so."""
     history.finish("abandoned", CHANGED)

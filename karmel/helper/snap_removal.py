@@ -8,24 +8,23 @@ removes each old revision of other snaps on its own, never one that is active.
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
 from karmel.backends.snap import SNAPD_SOCKET, SnapBackend
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import CleanupKind, RemovalMode
+from karmel.core.model import RemovalMode
 from karmel.helper.channel import Channel
-from karmel.helper.ops import Run, TRASH_NOTE, cancelled, changed, finish, machine_facts, run_left_behind, step, trash_user_data
+from karmel.helper.ops import Run, TRASH_NOTE, cancelled, changed, end, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import LEFT_BEHIND_STEP, SNAP_STEPS, Exit, Plan, PlanRejected, StepResult
+from karmel.helper.space import SNAP_DIRS, free_space, under
 from karmel.helper.snapd_client import SnapdClient, SnapdError
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryWriter
 
 TEST_SNAPD_VAR = "KARMEL_HELPER_TEST_SNAPD"  # test mode only: the fake snapd's socket
 CHANGE_CONFLICT = "snap-change-conflict"  # snapd is busy with another change
-STEP_OLD_REVISIONS = CleanupKind.OLD_SNAP_REVISIONS.value
 _UNREADABLE = (OSError, ValueError, KeyError, SnapdError)  # snapd absent, or not answering sensibly
 
 
@@ -77,7 +76,7 @@ def remove_snap(run: Run) -> Exit:
 
     # From here the system changes; cancel is refused until the step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
-    free_before = _free(root)
+    free_before = free_space(under(root, SNAP_DIRS), root)
     history.begin()
     started = False
     try:
@@ -97,7 +96,7 @@ def remove_snap(run: Run) -> Exit:
 
     # Success only once snapd really no longer lists the snap.
     channel.emit("phase", phase="verifying", cancellable=False)
-    freed = max(_free(root) - free_before, 0)
+    freed = max(free_space(under(root, SNAP_DIRS), root) - free_before, 0)
     if _installed(backend, name) is not False:
         reason = f"The removal finished but {name} is still installed."
         step(channel, history, "remove", "failed", freed)
@@ -106,29 +105,26 @@ def remove_snap(run: Run) -> Exit:
         return finish(channel, Exit.FAILED, "failed", reason, state=state)
     step(channel, history, "remove", "done", freed)
 
-    problems = _remove_old_revisions(plan, channel, history, snapd, root)
-    steps = []
-    if LEFT_BEHIND_STEP in plan.steps:
+    stopped = channel.cancel_requested()  # honoured between steps: the Removal is done, the rest is skipped
+    steps = [] if stopped else _remove_old_revisions(plan, channel, history, snapd, root)
+    if LEFT_BEHIND_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
         steps.append(run_left_behind(run))
-    total = max(_free(root) - free_before, freed)
-    note = f"Old versions could not be removed: {'; '.join(problems)}" if problems else ""
-    trashed, failed = trash_user_data(user_data, run)
-    history.finish("done", note, total)  # a failed Cleanup Step does not undo the Removal
-    return finish(channel, Exit.OK, "done", f"Removed. {note}".strip(), removed=[name],
-                   marked_explicit=[], space_freed=total, steps=[r.to_dict() for r in steps], trashed=trashed,
-                   user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
+    total = max(free_space(under(root, SNAP_DIRS), root) - free_before, freed)
+    trashed, failed = ([], []) if stopped or (stopped := channel.cancel_requested()) else trash_user_data(user_data, run)
+    return end(run, "Removed.", stopped=stopped, space_freed=total, removed=[name],  # a failed step does not undo it
+               marked_explicit=[], steps=[r.to_dict() for r in steps], trashed=trashed,
+               user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
 
 
 def _remove_old_revisions(plan: Plan, channel: Channel, history: HistoryWriter,
-                          snapd: SnapdClient, root: Path) -> list[str]:
-    """The Cleanup Step after a Removal. Returns what failed, each with its reason."""
+                          snapd: SnapdClient, root: Path) -> list[StepResult]:
+    """The Cleanup Step after a Removal, as one result (none when it was not ticked): recorded in the
+    History with its reason and what it cleaned, and in the summary with the space it freed."""
     if not plan.old_revisions:
         return []
     result = old_revisions_step(plan.old_revisions, snapd, root)
-    history.step(STEP_OLD_REVISIONS, result.outcome, result.space_freed)
-    channel.emit("step", name=STEP_OLD_REVISIONS, outcome=result.outcome, space_freed=result.space_freed,
-                 reason=result.reason)
-    return result.reason.split("; ") if result.reason else []
+    step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
+    return [result]
 
 
 def only_disabled(wanted: tuple[tuple[str, str], ...], disabled) -> bool:
@@ -140,7 +136,7 @@ def only_disabled(wanted: tuple[tuple[str, str], ...], disabled) -> bool:
 def old_revisions_step(old_revisions: tuple[tuple[str, str], ...], snapd: SnapdClient, root: Path) -> StepResult:
     """The "old versions of other snaps" Cleanup Step: one POST per revision, then trust snapd's
     list, not its answers. Also the standalone "Clean up system" step."""
-    free_before = _free(root)
+    free_before = free_space(under(root, SNAP_DIRS), root)
     problems = {}
     for snap, revision in old_revisions:
         try:
@@ -156,7 +152,7 @@ def old_revisions_step(old_revisions: tuple[tuple[str, str], ...], snapd: SnapdC
             problems.setdefault(pair, "it is still installed")
     reasons = [f"{snap} {revision}: {why}" for (snap, revision), why in problems.items()]
     return StepResult(
-        SNAP_STEPS[0], "failed" if reasons else "done", max(_free(root) - free_before, 0),
+        SNAP_STEPS[0], "failed" if reasons else "done", max(free_space(under(root, SNAP_DIRS), root) - free_before, 0),
         "; ".join(reasons), tuple(f"{snap} {revision}" for snap, revision in old_revisions if (snap, revision) not in problems))
 
 
@@ -184,7 +180,3 @@ def _state(backend: SnapBackend, name: str) -> str:
     if present is None:
         return f"The state of {name} could not be read."
     return f"{name} is still installed." if present else f"{name} was removed."
-
-
-def _free(root: Path) -> int:
-    return shutil.disk_usage(root).free

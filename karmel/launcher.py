@@ -68,6 +68,7 @@ class Outcome:
     restored: bool = False  # a snap Reinstall: the backup snapshot was restored
     files_trashed: tuple[str, ...] = ()  # an AppImage, launchers and icons moved to the Trash
     files_failed: tuple[str, ...] = ()  # launchers and icons it could not remove (the item itself went)
+    stopped_after: int = 0  # the user stopped it between steps: how many had finished (0: it ran to the end)
 
     @property
     def nothing_changed(self) -> bool:
@@ -173,7 +174,7 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
             trashed=tuple(p for p in result.get("trashed", []) if isinstance(p, str)),
             trash_failed=_paths(result.get("user_data_failed", [])),
             files_trashed=tuple(p for p in result.get("files_trashed", []) if isinstance(p, str)),
-            files_failed=_paths(result.get("files_failed", [])))
+            files_failed=_paths(result.get("files_failed", [])), stopped_after=_int(result.get("stopped_after")))
     if kind is not None and kind is not OutcomeKind.DONE and code != Exit.OK:
         return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")))
     # No result line, or one that contradicts the exit code: say what is known, not a guess.
