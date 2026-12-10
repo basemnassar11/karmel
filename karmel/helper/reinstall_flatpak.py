@@ -27,7 +27,7 @@ def reinstall_flatpak(plan: Plan, entry: HistoryEntry, details: dict, channel: C
     ref = plan.items[0]
     app_id = ref.split("/")[1]
     channel.emit("phase", phase="preparing", cancellable=True)
-    installations, transactions = _libflatpak(plan, test_root, environ)
+    installations, transactions = _libflatpak(plan.per_user, test_root, environ)
 
     def attempt(install: bool) -> dict:
         def work() -> dict:  # runs as root for a system installation, as the user for a user one
