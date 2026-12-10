@@ -13,7 +13,7 @@ from pathlib import Path
 from karmel.backends.snap import SNAPD_SOCKET, SnapBackend
 from karmel.core.reinstall import reinstall_fingerprint
 from karmel.helper.channel import Channel
-from karmel.helper.ops import CHANGED, Run, cancelled, finish, step
+from karmel.helper.ops import Run, cancelled, changed, finish, step
 from karmel.helper.protocol import Exit, Plan, PlanRejected
 from karmel.helper.reinstall_record import check_offer
 from karmel.helper.snap_removal import CHANGE_CONFLICT, TEST_SNAPD_VAR, _UNREADABLE
@@ -38,7 +38,7 @@ def reinstall_snap(run: Run, entry: HistoryEntry, details: dict) -> Exit:
         raise PlanRejected("snapd is not answering, so no snap can be installed.") from None
     check_offer(entry, offer)
     if reinstall_fingerprint(name, "snap", offer) != plan.fingerprint:
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
     if channel.cancel_requested():
         return cancelled(channel, history)
 

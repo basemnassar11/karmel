@@ -17,7 +17,7 @@ from pathlib import Path
 from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_installations
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
-from karmel.helper.ops import CHANGED, TRASH_NOTE, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
+from karmel.helper.ops import CHANGED, Run, TRASH_NOTE, UserSide, cancelled, changed, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import FLATPAK_STEPS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 
@@ -58,7 +58,7 @@ def remove_flatpak(run: Run) -> Exit:
     if verdict["status"] == "refused":
         raise PlanRejected(verdict["message"])
     if verdict["status"] == "changed":
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
     history.details.update(verdict["details"])  # what a Reinstall needs to put it back from the same remote
     if channel.cancel_requested():
         return cancelled(channel, history)
@@ -73,8 +73,7 @@ def remove_flatpak(run: Run) -> Exit:
         history.finish("interrupted", reason)
         return finish(channel, Exit.INTERRUPTED, "interrupted", reason)
     if done["status"] in ("refused", "changed"):  # the system moved between the check and the change
-        history.finish("failed", CHANGED)
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
 
     channel.emit("phase", phase="verifying", cancellable=False)
     if done["status"] == "failed":

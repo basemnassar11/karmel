@@ -11,7 +11,7 @@ from karmel.backends.apt_repair import simulate_repair
 from karmel.core import protected
 from karmel.core.repair import repair_fingerprint
 from karmel.helper.apt_system import AptSystem, LockBusy
-from karmel.helper.ops import Run, cancelled, finish, machine_facts, step
+from karmel.helper.ops import Run, cancelled, changed, finish, machine_facts, step
 from karmel.helper.protocol import Exit, PlanRejected
 
 
@@ -32,8 +32,7 @@ def repair(run: Run) -> Exit:
     if sim.unresolved:
         raise PlanRejected(f"The dependencies cannot be fixed automatically: {sim.unresolved}")
     if repair_fingerprint(sim) != plan.fingerprint:
-        return finish(channel, Exit.NOTHING_CHANGED, "changed",
-                       "The system changed since the Preview. Nothing was changed.")
+        return changed(channel, history)
     if channel.cancel_requested():
         return cancelled(channel, history)
 

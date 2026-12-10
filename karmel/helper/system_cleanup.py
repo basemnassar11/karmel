@@ -22,7 +22,7 @@ from karmel.core.system_cleanup import cleanup_fingerprint, simulate_cleanup
 from karmel.helper.apt_system import LockBusy
 from karmel.helper.cleanup import previewed_sets, run_steps
 from karmel.helper.flatpak_remove import SYSTEM_INSTALLATION, UNUSED_STEP, _child_env, _libflatpak, _unused_runtimes
-from karmel.helper.ops import CHANGED, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step
+from karmel.helper.ops import Run, UserSide, cancelled, changed, finish, machine_facts, run_left_behind, step
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import APT_STEPS, LEFT_BEHIND_STEP, SNAP_STEPS, Exit, StepResult
 from karmel.helper.snap_removal import old_revisions_step, only_disabled, snap_socket
@@ -54,7 +54,7 @@ def system_cleanup(run: Run) -> Exit:
         return finish(channel, Exit.FAILED, "failed",
                        f"Karmel could not check this safely: {error}. Nothing was changed.")
     if cleanup_fingerprint(sim, user_refs) != plan.fingerprint or not only_disabled(plan.old_revisions, sim.old_revisions):
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
     if channel.cancel_requested():
         return cancelled(channel, history)
 

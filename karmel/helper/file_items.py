@@ -27,7 +27,7 @@ from karmel.backends.file_removal import ICON_SUFFIXES, FilePlanner
 from karmel.backends.manual import ManualInstallBackend, package_owned
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import FileFacts, FileRemoval, InstalledItem, RemovalMode, Simulation, Source
-from karmel.helper.ops import TRASH_NOTE, Run, cancelled, finish, run_left_behind, step, trash_user_data
+from karmel.helper.ops import Run, TRASH_NOTE, cancelled, changed, finish, run_left_behind, step, trash_user_data
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import LEFT_BEHIND_STEP, Exit, Plan, PlanRejected
 from karmel.helper.user_files import UnsafePath, check_leftover_path, check_on_disk, trash_paths
@@ -166,8 +166,7 @@ def remove_files(run: Run, tools: Path) -> Exit:
         _compare(plan, main, cleanup, found)
         user_data = [check_leftover_path(text, home, found["names"]) for text in plan.user_data]
     except Changed:
-        return finish(channel, Exit.NOTHING_CHANGED, "changed",
-                       "The system changed since the Preview. Nothing was changed.")
+        return changed(channel, history)
     except UnsafePath as error:
         raise PlanRejected(str(error)) from None
     if channel.cancel_requested():

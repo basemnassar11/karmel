@@ -49,6 +49,10 @@ def _status(entry: HistoryEntry) -> str:
         return _("Done")
     if entry.status == "failed":
         return _("Failed: {reason}").format(reason=entry.reason) if entry.reason else _("Failed")
+    if entry.status == "abandoned":
+        return _("The system changed since the Preview. Nothing was changed.")
+    if entry.status == "refused":
+        return _("Refused: {reason} Nothing was changed.").format(reason=entry.reason)
     if entry.status == "stopped":
         return _("Stopped by you after step {n}").format(n=entry.stopped_after_step)
     if entry.reason:

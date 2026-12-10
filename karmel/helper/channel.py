@@ -24,6 +24,7 @@ class Channel:
         self._out = os.dup(out_fd)
         os.dup2(2, out_fd)
         self._open = True
+        self.notes: list[str] = []  # said after the result's message (e.g. the History could not be written)
 
     def emit(self, event: str, **fields) -> None:
         if not self._open:

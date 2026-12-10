@@ -57,3 +57,10 @@ def test_file_removal_steps_have_plain_names():
         "Remove: done (in /home/u/Krita.AppImage)",
         "Remove launcher, autostart entry and icons: failed",
         "Refresh the desktop and icon caches: done")
+
+
+def test_an_abandoned_or_refused_operation_says_nothing_was_changed():
+    assert describe_entry(entry(status="abandoned", steps=())).status == \
+        "The system changed since the Preview. Nothing was changed."
+    assert describe_entry(entry(status="refused", reason="It is needed.", steps=())).status == \
+        "Refused: It is needed. Nothing was changed."

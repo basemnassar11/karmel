@@ -27,7 +27,7 @@ from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStar
 from karmel.helper.channel import Channel
 from karmel.helper.cleanup import previewed_sets, run_steps
 from karmel.helper.left_behind_cleanup import TEST_SYSTEMCTL_VAR, Commands
-from karmel.helper.ops import TRASH_NOTE, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
+from karmel.helper.ops import HISTORY_NOTE, Run, TRASH_NOTE, UserSide, cancelled, changed, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import ACTIONS, LEFT_BEHIND_STEP, Exit, PlanRejected, parse_plan
 from karmel.helper.snap_removal import remove_snap
 from karmel.helper.user_files import UnsafePath, check_leftover_path
@@ -98,11 +98,21 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
         os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", DEBIAN_FRONTEND="noninteractive",
                           APT_LISTCHANGES_FRONTEND="none", LC_ALL="C.UTF-8")
     history = HistoryWriter(history_path(mode.test_root), plan.action,
-                            HistoryUser(mode.uid, pwd.getpwuid(mode.uid).pw_name), plan.items, plan.source)
+                            HistoryUser(mode.uid, pwd.getpwuid(mode.uid).pw_name), plan.items, plan.source,
+                            on_failure=lambda: channel.notes.append(HISTORY_NOTE))
     user = pwd.getpwuid(mode.uid)
     home = Path(environ[TEST_HOME_VAR]) if mode.test_root and TEST_HOME_VAR in environ else Path(user.pw_dir)
     side = UserSide(mode.uid, user.pw_name, home, Commands(mode.test_root, environ.get(TEST_SYSTEMCTL_VAR, "")))
     run = Run(plan, channel, history, side, mode.test_root, environ, system)
+    try:
+        return _dispatch(run, mode)
+    except PlanRejected as rejected:  # nothing changed, but it is in the History all the same
+        history.finish("refused", str(rejected))
+        raise
+
+
+def _dispatch(run: Run, mode: RunMode) -> Exit:
+    plan, environ = run.plan, run.environ
     if plan.action == "repair":
         from karmel.helper.repair import repair
         return repair(run)
@@ -173,8 +183,7 @@ def _remove(run: Run) -> Exit:
     kept = sorted(i.name for i in sim.kept_dependencies)
     if kept != sorted(plan.mark_explicit) or \
             fingerprint(installed[name], plan.mode, sim) != plan.fingerprint:
-        return finish(channel, Exit.NOTHING_CHANGED, "changed",
-                       "The system changed since the Preview. Nothing was changed.")
+        return changed(channel, history)
     if channel.cancel_requested():
         return cancelled(channel, history)
     # From here the system changes; cancel is refused until the step finishes.

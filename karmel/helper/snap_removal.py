@@ -17,7 +17,7 @@ from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import CleanupKind, RemovalMode
 from karmel.helper.channel import Channel
-from karmel.helper.ops import TRASH_NOTE, Run, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
+from karmel.helper.ops import Run, TRASH_NOTE, cancelled, changed, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import LEFT_BEHIND_STEP, SNAP_STEPS, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.snapd_client import SnapdClient, SnapdError
 from karmel.helper.user_files import UnsafePath, check_leftover_path
@@ -71,8 +71,7 @@ def remove_snap(run: Run) -> Exit:
         raise PlanRejected(
             f"{name} provides content that {', '.join(sim.used_by)} use. They would stop working.")
     if fingerprint(item, plan.mode, sim) != plan.fingerprint or not only_disabled(plan.old_revisions, sim.old_revisions):
-        return finish(channel, Exit.NOTHING_CHANGED, "changed",
-                       "The system changed since the Preview. Nothing was changed.")
+        return changed(channel, history)
     if channel.cancel_requested():
         return cancelled(channel, history)
 

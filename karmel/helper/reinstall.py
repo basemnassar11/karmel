@@ -15,7 +15,7 @@ from karmel.backends.apt_health import describe_problem
 from karmel.core.reinstall import reinstall_fingerprint
 from karmel.helper import apt_install
 from karmel.helper.apt_system import LockBusy, NotStarted
-from karmel.helper.ops import CHANGED, Run, cancelled, finish, step
+from karmel.helper.ops import Run, cancelled, changed, finish, step
 from karmel.helper.protocol import Exit
 from karmel.helper.reinstall_flatpak import reinstall_flatpak
 from karmel.helper.reinstall_record import check_offer, reinstall_details, removal_record
@@ -54,7 +54,7 @@ def _reinstall_apt(run: Run, entry: HistoryEntry, details: dict) -> Exit:
         history.finish("failed", f"{reason} {problem}")
         return finish(channel, Exit.REFUSED, "broken", reason, state=problem)
     if reinstall_fingerprint(name, "apt", offer) != plan.fingerprint:
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
     if channel.cancel_requested():
         return cancelled(channel, history)
 
@@ -69,7 +69,7 @@ def _reinstall_apt(run: Run, entry: HistoryEntry, details: dict) -> Exit:
         history.finish("failed", reason)
         return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason)
     except NotStarted:
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
     except Exception as error:  # nothing has been installed yet
         reason = f"The download did not finish: {error}. Nothing was changed."
         history.finish("failed", reason)
@@ -87,8 +87,7 @@ def _reinstall_apt(run: Run, entry: HistoryEntry, details: dict) -> Exit:
         history.finish("failed", f"{reason} {state}")
         return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state)
     except NotStarted:
-        history.finish("failed", CHANGED)
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
     except Exception as error:
         reason = f"The installation did not finish: {error}"
         step(channel, history, "install", "failed")

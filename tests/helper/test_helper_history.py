@@ -149,14 +149,6 @@ def test_a_refused_plan_leaves_no_history(root):
     assert not history_file(root).exists()
 
 
-def test_the_system_changing_since_the_preview_leaves_no_history(root):
-    plan = preview_plan(root, "app").to_dict()
-    result = run_helper(root, "remove", stdin=plan_json({**plan, "fingerprint": "0" * 64}))
-
-    assert result.result["status"] == "changed"
-    assert not history_file(root).exists()
-
-
 def test_records_are_on_disk_even_if_the_helper_is_killed_mid_operation(root):
     """Kill the helper (SIGKILL) while the removal hangs: what already happened is recorded."""
     def kill_after_keep_step(event):
@@ -182,3 +174,50 @@ def test_a_torn_last_line_and_junk_are_skipped_when_reading(root):
 
 def test_a_missing_file_is_an_empty_history(tmp_path):
     assert read_history(tmp_path / "nothing.jsonl") == []
+
+
+# -- aborts and refusals are in the History too (nothing changed, but the user asked) ----------------
+
+def test_a_system_that_changed_since_the_preview_is_recorded_as_abandoned(root):
+    plan = preview_plan(root, "app")
+    plan = plan.to_dict() | {"fingerprint": "0" * 64}  # the system is no longer what the Preview saw
+
+    result = run_helper(root, "remove", stdin=plan_json(plan))
+
+    assert result.result["status"] == "changed"
+    (entry,) = read_history(history_file(root))
+    assert (entry.status, entry.items, entry.steps) == ("abandoned", ("app",), ())
+    assert "changed since the Preview" in entry.reason
+
+
+def test_a_snap_removal_that_changed_since_the_preview_is_recorded_as_abandoned_too(tmp_path, snapd):
+    from tests.support.snap_helper import run_snap_helper, snap_plan
+
+    snapd.add_snap("bitwarden")
+    plan = snap_plan(snapd, "bitwarden").to_dict() | {"fingerprint": "0" * 64}
+
+    run_snap_helper(tmp_path, snapd, plan)
+
+    (entry,) = read_history(history_file(tmp_path))
+    assert (entry.status, entry.source) == ("abandoned", "snap")
+
+
+def test_a_refused_removal_is_recorded_with_the_reason(apt_root):
+    apt_root.add_installed("sudo")
+    root = apt_root.build()
+
+    result = run_helper(root, "remove", stdin=plan_json(preview_plan(root, "sudo")))
+
+    assert result.code == Exit.REFUSED
+    (entry,) = read_history(history_file(root))
+    assert (entry.status, entry.items) == ("refused", ("sudo",))
+    assert entry.reason == result.result["message"]
+
+
+def test_a_history_that_cannot_be_written_is_said_in_the_result_and_the_removal_still_happens(root):
+    (root / "var/lib/karmel").write_text("in the way")  # a file where the History's folder should be
+
+    result = run_helper(root, "remove", stdin=plan_json(preview_plan(root, "app")))
+
+    assert result.code == Exit.OK and result.result["status"] == "done"
+    assert "History" in result.result["message"] and "could not be" in result.result["message"]

@@ -51,9 +51,18 @@ class Run:
         return self.test_root or Path("/")
 
 
+HISTORY_NOTE = "The History could not be written, so this Operation will not show in it."
+
+
 def finish(channel: Channel, code: Exit, status: str, message: str, **fields) -> Exit:
-    channel.emit("result", status=status, message=message, **fields)
+    channel.emit("result", status=status, message=" ".join([message, *channel.notes]), **fields)
     return code
+
+
+def changed(channel: Channel, history: HistoryWriter) -> Exit:
+    """The system is not what the Preview showed: nothing was changed, and the History says so."""
+    history.finish("abandoned", CHANGED)
+    return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
 
 
 def step(channel: Channel, history: HistoryWriter, name: str, outcome: str = "done",

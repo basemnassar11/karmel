@@ -13,7 +13,7 @@ from __future__ import annotations
 from karmel.backends.flatpak import FlatpakBackend, PreviewChanged
 from karmel.core.reinstall import refusal, reinstall_fingerprint
 from karmel.helper.flatpak_remove import _child_env, _libflatpak
-from karmel.helper.ops import CHANGED, Run, cancelled, finish, step
+from karmel.helper.ops import CHANGED, Run, cancelled, changed, finish, step
 from karmel.helper.protocol import Exit, Plan, PlanRejected
 from karmel.history import HistoryEntry
 
@@ -44,7 +44,7 @@ def reinstall_flatpak(run: Run, entry: HistoryEntry, details: dict) -> Exit:
     if verdict["status"] == "refused":
         raise PlanRejected(verdict["message"])
     if verdict["status"] == "changed":
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
     if channel.cancel_requested():
         return cancelled(channel, history)
 
@@ -58,8 +58,7 @@ def reinstall_flatpak(run: Run, entry: HistoryEntry, details: dict) -> Exit:
         history.finish("interrupted", reason)
         return finish(channel, Exit.INTERRUPTED, "interrupted", reason)
     if done["status"] in ("refused", "changed"):  # the system moved between the check and the change
-        history.finish("failed", CHANGED)
-        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
 
     channel.emit("phase", phase="verifying", cancellable=False)
     if done["status"] == "failed":
