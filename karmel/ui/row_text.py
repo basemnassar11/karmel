@@ -19,8 +19,11 @@ class RowText:
 
 def describe(item: InstalledItem) -> RowText:
     how = _("Explicitly installed") if item.explicitly_installed else _("Installed as a dependency")
+    parts = [item.version, item.source.label]
+    if item.flatpak:
+        parts.append(_("User installation") if item.flatpak.per_user else _("System installation"))
     return RowText(
         title=item.name,
-        subtitle=" · ".join((item.version, item.source.label, how)),
+        subtitle=" · ".join((*parts, how)),
         size=GLib.format_size(item.installed_size),
     )

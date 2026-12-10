@@ -7,6 +7,16 @@ requires-python = ">=3.12"
 # python-apt, PyGObject, GTK4 and libadwaita come from Ubuntu packages, not PyPI.
 dependencies = []
 
+[tool.karmel]
+# Ubuntu packages Karmel needs at runtime (the future .deb Depends:).
+ubuntu-packages = [
+  "python3-apt",
+  "python3-gi",
+  "gir1.2-gtk-4.0",
+  "gir1.2-adw-1",
+  "gir1.2-flatpak-1.0",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

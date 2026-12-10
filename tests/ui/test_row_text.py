@@ -23,3 +23,14 @@ def test_row_says_when_an_item_is_only_a_dependency():
 
     assert "Installed as a dependency" in row.subtitle
     assert "Explicitly installed" not in row.subtitle
+
+
+def test_row_marks_a_flatpak_as_system_or_user_installation():
+    from karmel.core.model import FlatpakFacts, FlatpakKind
+
+    def flatpak(per_user):
+        return item(source=Source.FLATPAK, flatpak=FlatpakFacts(
+            "app/a.B/x86_64/stable", FlatpakKind.APP, per_user, "flathub"))
+
+    assert "User installation" in describe(flatpak(True)).subtitle
+    assert "System installation" in describe(flatpak(False)).subtitle
