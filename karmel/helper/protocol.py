@@ -30,7 +30,8 @@ MAX_OLD_REVISIONS = 1000
 APT_STEPS = tuple(k.name.lower() for k in (
     CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE))
 SNAP_STEPS = (CleanupKind.OLD_SNAP_REVISIONS.name.lower(),)
-STEPS = {"apt": APT_STEPS, "snap": SNAP_STEPS}
+FLATPAK_STEPS = (CleanupKind.UNUSED_RUNTIMES.name.lower(),)
+STEPS = {"apt": APT_STEPS, "snap": SNAP_STEPS, "flatpak": FLATPAK_STEPS}
 
 
 class Exit(enum.IntEnum):
@@ -53,9 +54,11 @@ FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
 # Snap names (lower-case words joined by single hyphens) and revisions ("9313", or "x1" for a local snap).
 SNAP_NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 SNAP_REVISION_RE = re.compile(r"x?[0-9]{1,12}")
-SOURCES = ("apt", "snap")
+# A Flatpak ref: app/<id>/<arch>/<branch> or runtime/<name>/<arch>/<branch>; no slash, space or leading dash in a part.
+REF_RE = re.compile(r"(app|runtime)/[A-Za-z0-9][A-Za-z0-9_.\-]{0,254}/[A-Za-z0-9_\-]{1,32}/[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}")
+SOURCES = ("apt", "snap", "flatpak")
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
-_OPTIONAL_KEYS = {"user_data"}  # absent means none
+_OPTIONAL_KEYS = {"user_data", "per_user"}  # user_data absent means none; per_user is for Flatpak only
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -75,9 +78,12 @@ class Plan:
     user_data: tuple[str, ...] = ()  # ticked Leftover User Data folders, moved to the Trash
     # Snap only: the (snap, revision) pairs the ticked "old versions of other snaps" step removes.
     old_revisions: tuple[tuple[str, str], ...] = ()
+    per_user: bool = False  # Flatpak only: the item lives in the user installation
 
     def to_dict(self) -> dict:
         extra = {"user_data": list(self.user_data)} if self.user_data else {}
+        if self.source == "flatpak":
+            extra["per_user"] = self.per_user
         return {
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),
@@ -119,8 +125,9 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
     steps the helper cannot run for this Source are left out), those steps' entries (so far a
     snap's old revisions), and the Leftover User Data left ticked (none by default: never silent)."""
     source = preview.item.source
-    if source not in (Source.APT, Source.SNAP):
-        raise ValueError("only APT and Snap Removals reach the helper in this version")
+    flatpak = source is Source.FLATPAK
+    if source not in (Source.APT, Source.SNAP, Source.FLATPAK):
+        raise ValueError("only APT, Snap and Flatpak Removals reach the helper in this version")
     if ticked_steps is None:
         ticked_steps = [s.kind for s in preview.cleanup_steps if s.ticked]
     names = {k.name.lower() for k in ticked_steps}
@@ -129,10 +136,12 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
         if step.kind is CleanupKind.OLD_SNAP_REVISIONS and step.ticked and step.kind in ticked_steps
         for e in step.entries)
     return Plan(
-        action="remove", source=source.name.lower(), mode=preview.mode, items=(preview.item.name,),
+        action="remove", source=source.name.lower(), mode=preview.mode,
+        items=(preview.item.flatpak.ref if flatpak else preview.item.name,),
         mark_explicit=preview.mark_explicit,
         fingerprint=fingerprint(preview.item, preview.mode, preview), old_revisions=old,
         steps=tuple(n for n in STEPS[source.name.lower()] if n in names), user_data=tuple(str(p) for p in user_data),
+        per_user=flatpak and preview.item.flatpak.per_user,
     )
 
 
@@ -158,22 +167,26 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected(f"The action {action!r} is not available in this version.")
     source = data["source"]
     if source not in SOURCES:
-        raise PlanRejected("Only APT packages and snaps can be removed in this version.")
+        raise PlanRejected("Only APT packages, snaps and Flatpaks can be removed in this version.")
     mode = _MODES.get(data["mode"]) if isinstance(data["mode"], str) else None
     if mode is None:
         raise PlanRejected("The removal mode is not one of the known modes.")
     snap = source == "snap"
+    flatpak = source == "flatpak"
+    if flatpak != ("per_user" in data) or (flatpak and type(data["per_user"]) is not bool):
+        raise PlanRejected("Only a Flatpak plan says, with true or false, which installation it is for.")
     if action == "repair":
         if (source != "apt" or data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != []
-                or data["old_revisions"] != [] or data["steps"] != [] or "user_data" in data):
+                or data["old_revisions"] != [] or data["steps"] != [] or "user_data" in data
+                or "per_user" in data):
             raise PlanRejected("A repair names no items.")
         return Plan(action, "apt", mode, (), (), _fingerprint(data))
-    items = _names(data["items"], "items", snap=snap)
+    items = _refs(data["items"]) if flatpak else _names(data["items"], "items", snap=snap)
     if len(items) != 1:
         raise PlanRejected("A removal names exactly one item.")
     kept = _names(data["mark_explicit"], "mark_explicit", limit=MAX_KEPT)
-    if snap and kept:
-        raise PlanRejected("A snap removal has no packages to keep.")
+    if (snap or flatpak) and kept:
+        raise PlanRejected("A snap or Flatpak removal has no packages to keep.")
     old_revisions = _old_revisions(data["old_revisions"])
     if old_revisions and not snap:
         raise PlanRejected("Only a snap removal can name old revisions.")
@@ -183,7 +196,7 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     if old_revisions and "old_snap_revisions" not in steps:
         raise PlanRejected("Old revisions are named but their cleanup step is not ticked.")
     return Plan(action, source, mode, items, kept, _fingerprint(data), steps,
-                _user_data(data.get("user_data", [])), old_revisions)
+                _user_data(data.get("user_data", [])), old_revisions, flatpak and data["per_user"])
 
 
 def _fingerprint(data: dict) -> str:
@@ -224,6 +237,12 @@ def _old_revisions(value) -> tuple[tuple[str, str], ...]:
     if len(set(pairs)) != len(pairs):
         raise PlanRejected("The plan's old_revisions repeats a revision.")
     return tuple(pairs)
+
+
+def _refs(value) -> tuple[str, ...]:
+    if not isinstance(value, list) or len(value) > 1 or not all(isinstance(r, str) and REF_RE.fullmatch(r) for r in value):
+        raise PlanRejected("The plan's items contains something that is not a Flatpak ref.")
+    return tuple(value)
 
 
 def _names(value, field: str, limit: int = 1, snap: bool = False) -> tuple[str, ...]:

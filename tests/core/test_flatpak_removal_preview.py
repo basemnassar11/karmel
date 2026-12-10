@@ -126,3 +126,57 @@ def test_app_data_appears_only_as_leftover_user_data(fs):
     everything = [p.orphaned_dependencies, p.dependent_items, p.in_use_by,
                   []]
     assert not any("a.One" in names(group) for group in everything)
+
+
+GNOME = "org.gnome.Platform"
+GL = f"{PLATFORM}.GL"
+
+
+def gnome_runtime():
+    """A runtime that names the GL extension point itself, so its apps use GL.default."""
+    return FakeRef(kind="runtime", name=GNOME, branch="47", size=7000,
+                   metadata=f"[Runtime]\nname={GNOME}\n\n[Extension {GL}]\nsubdirectories=true\n")
+
+
+def gl_default(parent_branch="24.08"):
+    return FakeRef(kind="runtime", name=f"{GL}.default", branch=parent_branch, size=300,
+                   metadata=EXTENSION_METADATA)
+
+
+def gnome_app(name="a.Gnome"):
+    return FakeRef(name=name, metadata=f"[Application]\nname={name}\nruntime={GNOME}/x86_64/47\n")
+
+
+def test_an_extension_is_in_use_even_when_the_runtime_it_extends_is_not_installed():
+    # GL.default says it extends org.freedesktop.Platform, which a GNOME app never installs.
+    system = install(gnome_app(), gnome_runtime(), gl_default())
+
+    p = preview([system], f"{GL}.default")
+
+    assert p.refused
+    assert names(p.in_use_by) == ["a.Gnome"]
+
+
+def test_that_extension_is_not_offered_as_unused_while_the_app_stays():
+    system = install(gnome_app("a.Gnome"), gnome_app("a.Other"), gnome_runtime(), gl_default())
+
+    (step,) = preview([system], "a.Other").cleanup_steps
+
+    assert step.entries == ()
+
+
+def test_an_extension_of_an_extension_is_followed():
+    inner = FakeRef(kind="runtime", name=f"{GL}.default.Inner", branch="24.08",
+                    metadata="[Runtime]\nname=inner\n\n[ExtensionOf]\nref=runtime/none/x86_64/1\n")
+    outer = FakeRef(kind="runtime", name=f"{GL}.default", branch="24.08",
+                    metadata=f"[Runtime]\nname=outer\n\n[Extension {GL}.default.Inner]\n")
+    system = install(gnome_app(), gnome_runtime(), outer, inner)
+
+    assert names(preview([system], f"{GL}.default.Inner").in_use_by) == ["a.Gnome"]
+
+
+def test_an_extension_no_app_reaches_can_be_removed():
+    plain = FakeRef(kind="runtime", name=GNOME, branch="47", metadata=f"[Runtime]\nname={GNOME}\n")
+    system = install(gnome_app(), plain, gl_default())  # the runtime names no GL extension point
+
+    assert not preview([system], f"{GL}.default").refused

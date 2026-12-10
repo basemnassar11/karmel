@@ -123,6 +123,9 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
     side = UserSide(mode.uid, user.pw_name, home)
     if plan.source == "snap":
         return remove_snap(plan, channel, history, mode.test_root, environ, side)
+    if plan.source == "flatpak":
+        from karmel.helper.flatpak_remove import remove_flatpak  # here, not at the top: it uses this module's helpers
+        return remove_flatpak(plan, channel, history, side, mode.test_root, environ)
     return _remove(plan, system, channel, history, side)
 
 

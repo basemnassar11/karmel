@@ -26,6 +26,7 @@ STEP_NAMES = {  # the helper's Cleanup Step names
     "unused_packages": _("Unused packages"),
     "leftover_config": _("Leftover configuration"),
     "package_cache": _("Package cache"),
+    "unused_runtimes": _("Unused runtimes"),
 }
 
 
