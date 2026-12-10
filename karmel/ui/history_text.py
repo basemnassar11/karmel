@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
+from karmel.core.reinstall import FILE_SOURCES, blocked_reason
 from karmel.history import HistoryEntry, HistoryStep
 from karmel.i18n import _
 from karmel.ui.operation_text import freed_text, step_name
@@ -19,6 +20,7 @@ class EntryText:
     subtitle: str  # when, who, how much space
     status: str
     details: tuple[str, ...]
+    reinstallable: bool = False  # a finished removal the Source may still offer: the row gets "Reinstall"
 
 
 def _kind_title(kind: str, items: str) -> str:
@@ -35,6 +37,8 @@ def _step_name(name: str) -> str:
         "keep": _("Keep unticked dependencies"), "remove": _("Remove"),
         "configure": _("Finish interrupted changes"), "fix-broken": _("Fix broken dependencies"),
         "user_data": _("Move Leftover User Data to the Trash"),
+        "install": _("Install"), "mark_automatic": _("Mark dependencies as installed automatically"),
+        "restore_snapshot": _("Restore the backup of its data"),
         "launchers_and_icons": _("Remove launcher, autostart entry and icons"),
         "refresh_caches": _("Refresh the desktop and icon caches"),
     }.get(name) or step_name(name)
@@ -77,5 +81,8 @@ def describe_entry(entry: HistoryEntry) -> EntryText:
         details.append(_("Removed along with it: {names}").format(
             names=", ".join(entry.orphaned_dependencies)))
     details.extend(_step_line(s) for s in entry.steps)
-    return EntryText(_kind_title(entry.kind, ", ".join(entry.items)), subtitle,
-                     _status(entry), tuple(details))
+    removed = entry.kind == "remove" and entry.status == "done"
+    if removed and entry.source in FILE_SOURCES:  # an AppImage or Manual Install says it cannot come back
+        details.append(blocked_reason(entry))
+    return EntryText(_kind_title(entry.kind, ", ".join(entry.items)), subtitle, _status(entry), tuple(details),
+                     reinstallable=removed and not blocked_reason(entry))

@@ -117,7 +117,7 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
         os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", DEBIAN_FRONTEND="noninteractive",
                           APT_LISTCHANGES_FRONTEND="none", LC_ALL="C.UTF-8")
     history = HistoryWriter(history_path(mode.test_root), plan.action,
-                            HistoryUser(mode.uid, pwd.getpwuid(mode.uid).pw_name), plan.items)
+                            HistoryUser(mode.uid, pwd.getpwuid(mode.uid).pw_name), plan.items, plan.source)
     if plan.action == "repair":
         from karmel.helper.repair import repair  # here, not at the top: it uses this module's helpers
         return repair(plan, system, channel, history)
@@ -127,6 +127,9 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
     if plan.action == "cleanup":
         from karmel.helper.system_cleanup import system_cleanup  # here, not at the top: it uses this module's helpers
         return system_cleanup(plan, system, channel, history, side, mode.test_root, environ)
+    if plan.action == "reinstall":
+        from karmel.helper.reinstall import reinstall  # here, not at the top: it uses this module's helpers
+        return reinstall(plan, system, channel, history, side, mode.test_root, environ)
     if plan.source == "snap":
         return remove_snap(plan, channel, history, mode.test_root, environ, side)
     if plan.source == "flatpak":
@@ -151,6 +154,7 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
         if wanted not in installed:
             raise PlanRejected(f"{wanted} is not installed.")
     item = installed[name]
+    history.details.update(version=item.version, build=item.version)  # what a Reinstall compares with
     names = {item.name, *item.launcher_ids, *item.wm_classes}
     try:  # text only: the helper reads nothing in the user's home as root
         user_data = [check_leftover_path(text, user.home, names) for text in plan.user_data]

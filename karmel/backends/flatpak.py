@@ -6,6 +6,7 @@ import gzip
 import os
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from gi.repository import GLib
@@ -15,6 +16,8 @@ from karmel.core.model import (
     FlatpakFacts, FlatpakKind, FlatpakPermissions, InstalledItem, RemovalMode,
     Simulation, Source,
 )
+from karmel.core.reinstall import Offer
+from karmel.i18n import _
 
 VERIFIED_KEY = "flathub::verification::verified"
 
@@ -111,6 +114,7 @@ class FlatpakBackend(SourceBackend):
             end_of_life=ref.get_eol() or ref.get_eol_rebase(),
             flathub_verified=None if catalogs is None else catalogs[key].get(ref.get_name()),
             from_bundle=gpg_verify is not None and not url,
+            commit=ref.get_commit() or "",
         )
         return InstalledItem(
             name=ref.get_name(),
@@ -180,6 +184,41 @@ class FlatpakBackend(SourceBackend):
         """Uninstall the item's own ref. Its unused runtimes are a separate Cleanup Step (uninstall)."""
         return self.uninstall([item.flatpak.ref], item.flatpak.per_user)
 
+    def offer(self, item: str, details=None) -> Offer:
+        """What the remote the ref came from offers for it now: the commit libflatpak would install.
+        `details` says which remote and which installation (per-user or system) it was in."""
+        details = details or {}
+        per_user, origin = bool(details.get("per_user")), str(details.get("origin", ""))
+        if self.still_installed([item], per_user):
+            return Offer(installed=True)
+        offer = Offer(where=origin)
+        for inst in self._installations():
+            if inst.get_is_user() != per_user:
+                continue
+            try:
+                inst.get_remote_by_name(origin)
+            except GLib.Error:
+                return replace(offer, problem=_("The remote {origin} is no longer set up.").format(origin=origin))
+            try:  # ponytail: lists the remote's whole catalogue; fetch just the one ref if that gets slow
+                refs = inst.list_remote_refs_sync(origin)
+            except GLib.Error as error:
+                return replace(offer, problem=_("Karmel could not read what {origin} offers: {why}").format(
+                    origin=origin, why=error.message))
+            found = next((r for r in refs if r.format_ref() == item), None)
+            if found is not None:
+                return replace(offer, offered=True, build=found.get_commit())
+        return offer
+
+    def install(self, ref: str, origin: str, per_user: bool) -> list[str]:
+        """Install the ref from that remote into the first installation of that kind, in one
+        transaction that is asked (`ready`) before it changes anything. It may bring the runtimes the
+        app needs; anything else (another app, an uninstall) aborts it with PreviewChanged."""
+        inst = next((i for i in self._installations() if i.get_is_user() == per_user), None)
+        if inst is None:
+            raise LookupError("There is no such Flatpak installation.")
+        return self._run(inst, lambda t: t.add_install(origin, ref, None),
+                         lambda kind, r: kind in ("install", "update") and (r == ref or r.startswith("runtime/")))
+
     def uninstall(self, refs: list[str], per_user: bool) -> list[str]:
         """Uninstall exactly these refs, in the installation of that kind that has the first, in
         one libflatpak transaction. Returns the refs libflatpak reports removed.
@@ -189,6 +228,12 @@ class FlatpakBackend(SourceBackend):
         PreviewChanged is raised. FlatpakFailed when libflatpak stops with an error.
         """
         inst, _first = self._locate(refs[0], per_user)
+        return self._run(inst, lambda t: [t.add_uninstall(r) for r in refs],
+                         lambda kind, r: kind == "uninstall" and r in refs)
+
+    def _run(self, inst, queue, allowed) -> list[str]:
+        """Run one transaction: `queue(transaction)` adds its operations; `allowed(kind, ref)` says
+        which operations libflatpak may plan. Returns the refs it finished."""
         transaction = self._transactions(inst)
         transaction.set_no_interaction(True)
         removed: list[str] = []
@@ -197,7 +242,7 @@ class FlatpakBackend(SourceBackend):
 
         def ready(_t) -> bool:
             planned = [(op.get_operation_type().value_nick, op.get_ref()) for op in transaction.get_operations()]
-            unexpected.extend(r for kind, r in planned if kind != "uninstall" or r not in refs)
+            unexpected.extend(r for kind, r in planned if not allowed(kind, r))
             return not unexpected
 
         def failed(_t, op, error, _details) -> bool:
@@ -207,8 +252,7 @@ class FlatpakBackend(SourceBackend):
         transaction.connect("ready", ready)
         transaction.connect("operation-error", failed)
         transaction.connect("operation-done", lambda _t, op, _commit, _result: removed.append(op.get_ref()))
-        for ref in refs:
-            transaction.add_uninstall(ref)
+        queue(transaction)
         try:
             transaction.run()
         except GLib.Error as error:

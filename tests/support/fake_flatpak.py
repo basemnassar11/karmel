@@ -35,8 +35,8 @@ EXTENSION_METADATA = (
 
 class FakeRef:
     def __init__(self, kind="app", name="org.example.Notes", branch="stable", origin="flathub",
-                 size=1000, eol=None, eol_rebase=None, version="1.2", metadata=None):
-        self._kind, self._name, self._branch, self._origin = kind, name, branch, origin
+                 size=1000, eol=None, eol_rebase=None, version="1.2", metadata=None, commit="commit-1"):
+        self._kind, self._name, self._branch, self._origin, self._commit = kind, name, branch, origin, commit
         self._size, self._eol, self._rebase, self._version = size, eol, eol_rebase, version
         self._metadata = APP_METADATA if metadata is None else metadata
 
@@ -45,6 +45,8 @@ class FakeRef:
     def get_arch(self): return "x86_64"
     def get_branch(self): return self._branch
     def get_origin(self): return self._origin
+    def get_remote_name(self): return self._origin  # a ref listed by a remote
+    def get_commit(self): return self._commit
     def get_installed_size(self): return self._size
     def get_eol(self): return self._eol
     def get_eol_rebase(self): return self._rebase
@@ -55,7 +57,8 @@ class FakeRef:
     def spec(self) -> dict:
         """What FakeRef(**spec) needs to rebuild this ref (the helper tests' state file)."""
         return {"kind": self._kind, "name": self._name, "branch": self._branch,
-                "origin": self._origin, "size": self._size, "metadata": self._metadata}
+                "origin": self._origin, "size": self._size, "metadata": self._metadata,
+                "commit": self._commit}
 
 
 class FakeRemote:
@@ -67,8 +70,9 @@ class FakeRemote:
 
 
 class FakeInstallation:
-    def __init__(self, refs=(), remotes=None, per_user=False, path=None):
+    def __init__(self, refs=(), remotes=None, per_user=False, path=None, remote_refs=None):
         self._refs, self._remotes, self._user, self._path = list(refs), remotes or {}, per_user, path
+        self.remote_refs = remote_refs or {}  # remote name -> the FakeRefs it offers
 
     def get_is_user(self): return self._user
     def list_installed_refs(self): return list(self._refs)
@@ -77,6 +81,11 @@ class FakeInstallation:
         if name not in self._remotes:
             raise GLib.Error(f"Remote '{name}' not found")
         return self._remotes[name]
+
+    def list_remote_refs_sync(self, remote_name, cancellable=None):
+        if remote_name not in self.remote_refs:
+            raise GLib.Error(f"Could not reach {remote_name}")
+        return list(self.remote_refs[remote_name])
 
     def list_unused_refs_with_options(self, arch, metadata_injection, options, cancellable=None):
         """Runtimes and extensions no remaining app (or used ref) needs, like libflatpak's check.
@@ -117,6 +126,7 @@ class FakeTransaction:
     def __init__(self, installation, on_run=None, fail_on=None):
         self._inst, self._handlers, self._on_run = installation, {}, on_run
         self._refs, self.fail_on = [], fail_on
+        self._installs = []  # (remote, ref) asked for with add_install
         self.operations = []
 
     def set_no_interaction(self, value): pass
@@ -124,11 +134,40 @@ class FakeTransaction:
     def get_operations(self): return self.operations
     def add_uninstall(self, ref): self._refs.append(ref)
 
+    def add_install(self, remote, ref, subpaths=None):
+        if remote not in self._inst._remotes:
+            raise GLib.Error(f"Remote '{remote}' not found")
+        self._installs.append((remote, ref))
+
+    def _install_ops(self):
+        """(remote, FakeRef) to install: each asked ref, then the runtimes it needs that are not here yet,
+        as libflatpak's resolver adds them."""
+        offered = {r.format_ref(): r for r in self._inst.remote_refs.get(self._installs[0][0], [])} if self._installs else {}
+        have = {r.format_ref() for r in self._inst._refs}
+        ops = []
+        for remote, ref in self._installs:
+            if ref not in offered:
+                raise GLib.Error(f"{ref} not found in remote {remote}")
+            ops += [(remote, offered[n]) for n in sorted(_needs(offered[ref]) & offered.keys() - have)]
+            ops.append((remote, offered[ref]))
+        return ops
+
     def run(self, cancellable=None):
         refs = list(self._refs)
-        self.operations = [FakeOperation(r) for r in refs]
+        installs = self._install_ops()
+        self.operations = [FakeOperation(r) for r in refs] + [FakeOperation(r.format_ref(), "install") for _, r in installs]
         if not self._handlers["ready"](self):
             raise GLib.Error("Transaction aborted")
+        for remote, new in installs:
+            ref = new.format_ref()
+            if ref == self.fail_on:
+                error = GLib.Error(f"Could not install {ref}")
+                self._handlers["operation-error"](self, FakeOperation(ref, "install"), error, 0)
+                raise error
+            self._inst._refs.append(new)
+            self._handlers["operation-done"](self, FakeOperation(ref, "install"), "", 0)
+            if self._on_run:
+                self._on_run(self._inst, ref, "installed")
         for ref in refs:
             if ref == self.fail_on:
                 error = GLib.Error(f"Could not remove {ref}")
@@ -137,13 +176,13 @@ class FakeTransaction:
             self._inst._refs = [r for r in self._inst._refs if r.format_ref() != ref]
             self._handlers["operation-done"](self, FakeOperation(ref), "", 0)
             if self._on_run:
-                self._on_run(self._inst, ref)
+                self._on_run(self._inst, ref, "removed")
 
 
 class FakeOperation:
-    def __init__(self, ref): self._ref = ref
+    def __init__(self, ref, kind="uninstall"): self._ref, self._kind = ref, kind
     def get_ref(self): return self._ref
-    def get_operation_type(self): return SimpleNamespace(value_nick="uninstall")
+    def get_operation_type(self): return SimpleNamespace(value_nick=self._kind)
 
 
 def _meta(ref) -> configparser.ConfigParser:
@@ -196,18 +235,20 @@ def state_providers(state_file):
         data = json.loads(path.read_text())
         found = []
         for index, spec in enumerate(data["installations"]):
-            inst = FakeInstallation([FakeRef(**r) for r in spec["refs"]], {"flathub": FakeRemote()},
-                                    per_user=spec["per_user"])
+            offered = {remote: [FakeRef(**r) for r in refs] for remote, refs in spec.get("remote_refs", {}).items()}
+            inst = FakeInstallation([FakeRef(**r) for r in spec["refs"]],
+                                    {name: FakeRemote() for name in spec.get("remotes", ["flathub"])},
+                                    per_user=spec["per_user"], remote_refs=offered)
             inst.index = index
             found.append(inst)
         return found
 
     def transactions(inst):
-        def record(inst, ref):
+        def record(inst, ref, change="removed"):
             data = json.loads(path.read_text())
             data["installations"][inst.index]["refs"] = [r.spec() for r in inst._refs]
             data.setdefault("log", []).append({
-                "installation": "user" if inst.get_is_user() else "system", "removed": ref,
+                "installation": "user" if inst.get_is_user() else "system", change: ref,
                 "cwd": os.getcwd(), "flatpak_user_dir": os.environ.get("FLATPAK_USER_DIR")})
             path.write_text(json.dumps(data))
 

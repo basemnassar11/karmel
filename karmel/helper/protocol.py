@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
 ACTIONS = ("remove", "cleanup", "reinstall", "repair")
-IMPLEMENTED = ("remove", "repair", "cleanup")
+IMPLEMENTED = ("remove", "reinstall", "repair", "cleanup")
 PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
 # An AppImage or Manual Install plan names its item by absolute path (items[0]), not by name.
@@ -48,8 +48,9 @@ class Exit(enum.IntEnum):
 
 SOURCES = ("apt", "snap", "flatpak", *FILE_SOURCES)
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
-# user_data, cleanup_files and left_behind absent mean none; per_user is for Flatpak only
-_OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind"}
+# user_data, cleanup_files and left_behind absent mean none; per_user is for Flatpak only;
+# history and restore_snapshot are a Reinstall's.
+_OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -66,6 +67,8 @@ class Plan:
     # Snap only: the (snap, revision) pairs the ticked "old versions of other snaps" step removes.
     old_revisions: tuple[tuple[str, str], ...] = ()
     per_user: bool = False  # Flatpak only: the item lives in the user installation
+    history: str = ""  # Reinstall only: the id of the History record of the removal it undoes
+    restore_snapshot: bool = False  # Reinstall of a snap only: also restore snapd's backup snapshot
     # AppImage and Manual Install only: the ticked launchers, autostart entries and icons.
     cleanup_files: tuple[str, ...] = ()
     # The Left-behind Entries the Preview showed, as (kind name, path, detail). The helper scans
@@ -74,6 +77,8 @@ class Plan:
 
     def to_dict(self) -> dict:
         extra = {"user_data": list(self.user_data)} if self.user_data else {}
+        if self.action == "reinstall":
+            extra |= {"history": self.history, "restore_snapshot": self.restore_snapshot}
         if self.left_behind:
             extra["left_behind"] = [list(e) for e in self.left_behind]
         if self.source == "flatpak":
@@ -206,9 +211,15 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     if action == "repair":
         if (source != "apt" or data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != []
                 or data["old_revisions"] != [] or data["steps"] != []
-                or {"user_data", "per_user", "cleanup_files", "left_behind"} & set(data)):
+                or {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot"} & set(data)):
             raise PlanRejected("A repair names no items.")
         return Plan(action, "apt", mode, (), (), _fingerprint(data))
+    if action == "reinstall":
+        from karmel.helper.protocol_reinstall import parse_reinstall  # here: it uses this module's checks
+
+        return parse_reinstall(data, source, mode, snap, flatpak)
+    if "history" in data or "restore_snapshot" in data:
+        raise PlanRejected("Only a reinstall names a History record.")
     if source in FILE_SOURCES:
         return _file_plan(data, action, mode)
     if "cleanup_files" in data:

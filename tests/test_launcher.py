@@ -235,3 +235,19 @@ def test_the_cleanup_steps_that_followed_a_removal_come_back_in_the_outcome(tmp_
     assert [(s.name, s.outcome, s.cleaned) for s in outcome.steps] == [
         ("unused_packages", "done", ("old",)), ("leftover_config", "done", ()),
         ("package_cache", "done", ("old_1.0_all.deb",))]
+
+
+def test_a_reinstall_runs_through_the_launcher_and_reports_what_went_back(tmp_path, apt_root):
+    from tests.support.apt_root import UBUNTU_MAIN
+    from tests.support.reinstall_run import last_removal, reinstall_plan
+
+    apt_root.add_installed("app", depends="lib", repos=(UBUNTU_MAIN,))
+    apt_root.add_installed("lib", auto=True, repos=(UBUNTU_MAIN,))
+    root = apt_root.build()
+    runs = launcher(tmp_path, root, AUTHORISED)
+    assert runs.run(preview_plan(root, "app")).kind is OutcomeKind.DONE
+
+    outcome = runs.run(reinstall_plan(last_removal(root, "app"), AptBackend(root)))
+
+    assert outcome.kind is OutcomeKind.DONE and outcome.installed == ("app", "lib")
+    assert installed(root) == {"app", "lib"}
