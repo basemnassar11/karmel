@@ -180,6 +180,15 @@ class RemovalMode(enum.Enum):
 
 
 @dataclass(frozen=True)
+class FileRemoval:
+    """One file or directory a Removal would take. Nothing here deletes it."""
+
+    path: Path
+    size: int  # bytes; a directory counts everything inside it
+    to_trash: bool  # in the user's home: moved to the Trash, not deleted
+
+
+@dataclass(frozen=True)
 class Simulation:
     """What a Source's own resolver says a Removal would do. Nothing was changed.
 
@@ -195,6 +204,11 @@ class Simulation:
     kept_dependencies: tuple[InstalledItem, ...] = ()
     dependent_items: tuple[InstalledItem, ...] = ()
     space_freed: int = 0  # bytes
+    # File-based Sources (AppImage, Manual Install) only; see FileRemoval.
+    files: tuple[FileRemoval, ...] = ()  # the item itself
+    cleanup_files: tuple[FileRemoval, ...] = ()  # its launcher, autostart entry and icons
+    refresh_caches: bool = False  # refresh the desktop and icon caches afterwards
+    cannot_remove: str = ""  # why the item is listed but never removed; "" when it can be
 
 
 @dataclass(frozen=True)
@@ -231,10 +245,14 @@ class Preview:
     protected_hits: tuple[ProtectedHit, ...] = ()
     warnings: tuple[str, ...] = ()
     leftover_user_data: tuple[LeftoverEntry, ...] = ()
+    files: tuple[FileRemoval, ...] = ()
+    cleanup_files: tuple[FileRemoval, ...] = ()
+    refresh_caches: bool = False
+    cannot_remove: str = ""
 
     @property
     def refused(self) -> bool:
-        return bool(self.protected_hits)
+        return bool(self.protected_hits) or bool(self.cannot_remove)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:

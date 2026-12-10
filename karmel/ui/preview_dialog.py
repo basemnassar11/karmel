@@ -12,7 +12,7 @@ from karmel.core.model import InstalledItem, Preview, RemovalMode
 from karmel.i18n import _
 from karmel.machine_facts import read_machine_facts
 from karmel.ui.preview_text import (
-    DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, confirm_text, leftover_text,
+    DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, confirm_text, file_lines, leftover_text,
     refusal_lines, space_text,
 )
 from karmel.ui.preview_worker import PreviewWorker
@@ -143,6 +143,7 @@ class PreviewDialog(Adw.Dialog):
         unticked = [(i, False) for i in preview.kept_dependencies]
         self._add_group(ORPHANS_HEADING, sorted(ticked + unticked, key=lambda t: t[0].name), tickable=True)
         self._add_group(DEPENDENTS_HEADING, [(i, True) for i in preview.dependent_items], tickable=False)
+        self._add_notes(_("Files"), file_lines(preview))
         self._add_leftover_group(preview)
         self._space.set_label(space_text(preview))
         confirm = confirm_text(preview)

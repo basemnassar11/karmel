@@ -63,6 +63,10 @@ def plan_removal(
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
         warnings=warnings,
+        files=sim.files,
+        cleanup_files=sim.cleanup_files,
+        refresh_caches=sim.refresh_caches,
+        cannot_remove=sim.cannot_remove,
         leftover_user_data=(
             find_leftover_user_data(item, inventory, home, mode) if home else ()),
     )

@@ -24,3 +24,18 @@ def read_file_facts(path: Path, st: os.stat_result | None = None) -> FileFacts:
         setuid=regular and bool(st.st_mode & stat.S_ISUID),
         setgid=regular and bool(st.st_mode & stat.S_ISGID),
     )
+
+
+def path_size(path: Path, st: os.stat_result | None = None) -> int:
+    """Bytes in a file, or in everything under a directory (symlinks not followed)."""
+    st = st or path.lstat()
+    if not path.is_dir() or path.is_symlink():
+        return st.st_size
+    total = 0
+    for dirpath, _dirs, files in os.walk(path):  # os.walk does not follow symlinked dirs
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
