@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karmel.core.model import FlatpakKind, InstalledItem
+from karmel.core.model import FlatpakKind, InstalledItem, Source
 
 
 def is_application(item: InstalledItem) -> bool:
@@ -14,6 +14,10 @@ def is_application(item: InstalledItem) -> bool:
     """
     if item.flatpak:
         return item.flatpak.kind is FlatpakKind.APP
+    if item.source is Source.SNAP:
+        # ponytail: a snap is an Application only with a launcher, so bases, core,
+        # snapd, content snaps and launcher-less CLI snaps stay System Components.
+        return item.has_visible_launcher
     return item.has_visible_launcher or (
         item.explicitly_installed and not item.in_os_install
     )

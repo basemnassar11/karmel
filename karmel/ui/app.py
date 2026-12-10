@@ -12,6 +12,7 @@ from gi.repository import Adw, GLib  # noqa: E402
 
 from karmel.backends.apt import AptBackend  # noqa: E402
 from karmel.backends.flatpak import FlatpakBackend  # noqa: E402
+from karmel.backends.snap import SnapBackend  # noqa: E402
 from karmel.i18n import _  # noqa: E402
 from karmel.ui.window import MainWindow  # noqa: E402
 
@@ -25,7 +26,9 @@ class KarmelApp(Adw.Application):
         GLib.set_application_name(_("Karmel"))
 
     def do_activate(self):
-        window = MainWindow(application=self, backends=[AptBackend(), FlatpakBackend()])
+        window = MainWindow(
+            application=self, backends=[AptBackend(), SnapBackend(), FlatpakBackend()]
+        )
         if self._smoke_test:
             # Startup smoke test: report once the window is on screen, then quit.
             window.connect("map", self._smoke_quit)
