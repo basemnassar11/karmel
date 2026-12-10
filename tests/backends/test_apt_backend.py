@@ -81,13 +81,11 @@ def test_listing_can_be_cancelled(apt_root):
         AptBackend(apt_root.build()).list_items(cancelled=lambda: True)
 
 
-def test_simulate_and_execute_are_not_implemented_yet(apt_root):
+def test_execute_is_not_implemented_yet(apt_root):
     apt_root.add_installed("htop")
     backend = AptBackend(apt_root.build())
     (item,) = backend.list_items()
 
-    with pytest.raises(NotImplementedError):
-        backend.simulate(item)
     with pytest.raises(NotImplementedError):
         backend.execute(item)
 

@@ -8,6 +8,7 @@ from karmel.core.classification import is_application
 from karmel.core.inventory import Inventory
 from karmel.core.model import InstalledItem
 from karmel.i18n import _
+from karmel.ui.preview_dialog import PreviewDialog
 from karmel.ui.row_text import describe
 from karmel.ui.scan_worker import ScanWorker
 
@@ -24,6 +25,7 @@ class MainWindow(Adw.ApplicationWindow):
     def __init__(self, backends, **kwargs):
         super().__init__(title=_("Karmel"), default_width=720, default_height=640, **kwargs)
         self._backends = backends
+        self._by_source = {b.source: b for b in backends}
         self._worker: ScanWorker | None = None
 
         self._store = Gio.ListStore.new(ItemObject)
@@ -63,7 +65,9 @@ class MainWindow(Adw.ApplicationWindow):
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", self._setup_row)
         factory.connect("bind", self._bind_row)
-        listview = Gtk.ListView(model=Gtk.NoSelection(model=self._model), factory=factory)
+        listview = Gtk.ListView(model=Gtk.NoSelection(model=self._model), factory=factory,
+                                single_click_activate=True)
+        listview.connect("activate", self._on_row_activated)
         return Gtk.ScrolledWindow(child=listview, vexpand=True)
 
     def _build_message_page(self) -> Gtk.Widget:
@@ -99,6 +103,13 @@ class MainWindow(Adw.ApplicationWindow):
         title.set_label(described.title)
         subtitle.set_label(described.subtitle)
         size.set_label(described.size)
+
+    def _on_row_activated(self, _listview, position: int) -> None:
+        """Open the Removal Preview for the clicked item."""
+        item = self._model.get_item(position).item
+        backend = self._by_source.get(item.source)
+        if backend:
+            PreviewDialog(backend, item).present(self)
 
     def _matches(self, obj: ItemObject) -> bool:
         return self._show_system.get_active() or is_application(obj.item)
