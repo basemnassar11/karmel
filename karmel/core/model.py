@@ -59,6 +59,18 @@ class SnapFacts:
 
 
 @dataclass(frozen=True)
+class FileFacts:
+    """Facts about the file or directory behind an AppImage or Manual Install,
+    for the trust rules. setuid/setgid are only recorded for regular files."""
+
+    path: str
+    owner: str
+    world_writable: bool = False
+    setuid: bool = False
+    setgid: bool = False
+
+
+@dataclass(frozen=True)
 class InstalledItem:
     """One unit installed by exactly one Source, with the facts backends report."""
 
@@ -81,6 +93,7 @@ class InstalledItem:
     channel: str = ""
     snap: SnapFacts | None = None  # set for Snap items only
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
+    file_facts: FileFacts | None = None  # AppImage and Manual Install only
 
 
 class RemovalMode(enum.Enum):
