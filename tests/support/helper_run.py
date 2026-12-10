@@ -34,12 +34,14 @@ class HelperResult:
 
 
 def run_helper(
-    root, *argv, stdin: bytes = b"", env=None, on_event=None, test_mode: bool = True,
+    root, *argv, stdin: bytes = b"", env=None, on_event=None, kill_when=None,
+    test_mode: bool = True,
 ) -> HelperResult:
     """Run `python -m karmel.helper <argv>`, feed stdin, read JSON lines until it exits.
 
     stdin stays open until the helper exits, as the window's launcher keeps it open
-    for cancel requests. on_event(send, event) may call send(bytes) mid-run.
+    for cancel requests. on_event(send, event) may call send(bytes) mid-run; kill_when(event)
+    returning True SIGKILLs the helper.
     """
     environ = {"PATH": os.environ["PATH"]}
     if test_mode:
@@ -63,6 +65,8 @@ def run_helper(
     for line in proc.stdout:
         event = json.loads(line)
         events.append(event)
+        if kill_when and kill_when(event):
+            proc.kill()  # SIGKILL: the helper gets no chance to clean up
         if on_event:
             on_event(send, event)
     try:

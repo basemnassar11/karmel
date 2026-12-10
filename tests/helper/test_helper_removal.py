@@ -67,7 +67,9 @@ def test_remove_keeps_system_configuration_and_remove_completely_does_not(root):
 # -- the system changed between Preview and execution --------------------------------
 
 def state(root):
-    return {p.name: p.read_bytes() for p in (root / "var/lib").rglob("*") if p.is_file()}
+    """The package system's files; the History (var/lib/karmel) is the helper's own log, not state."""
+    return {p.name: p.read_bytes() for p in (root / "var/lib").rglob("*")
+            if p.is_file() and "karmel" not in p.parts}
 
 
 def test_a_new_dependent_since_the_preview_aborts_with_nothing_changed(root, apt_root):

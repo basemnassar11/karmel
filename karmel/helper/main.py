@@ -26,6 +26,7 @@ from karmel.core.protected import MachineFacts
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.channel import Channel
 from karmel.helper.protocol import ACTIONS, Exit, Plan, PlanRejected, parse_plan
+from karmel.history import HistoryUser, HistoryWriter, history_path
 from karmel.machine_facts import read_machine_facts
 
 TEST_ROOT_VAR = "KARMEL_HELPER_TEST_ROOT"
@@ -96,10 +97,12 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
         # ponytail: pkexec already sets a clean environment; these only quiet the tools.
         os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", DEBIAN_FRONTEND="noninteractive",
                           APT_LISTCHANGES_FRONTEND="none", LC_ALL="C.UTF-8")
-    return _remove(plan, system, channel)
+    history = HistoryWriter(history_path(mode.test_root), plan.action,
+                            HistoryUser(mode.uid, pwd.getpwuid(mode.uid).pw_name), plan.items)
+    return _remove(plan, system, channel, history)
 
 
-def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
+def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWriter) -> Exit:
     backend = AptBackend(system.root)
     name = plan.items[0]
     channel.emit("phase", phase="preparing", cancellable=True)
@@ -110,7 +113,7 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
         if wanted not in installed:
             raise PlanRejected(f"{wanted} is not installed.")
     if channel.cancel_requested():
-        return _cancelled(channel)
+        return _cancelled(channel, history)
 
     try:
         sim = backend.simulate(
@@ -118,9 +121,10 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
             lambda done, total: channel.emit("progress", done=done, total=total),
             channel.cancel_requested)
     except SimulationCancelled:
-        return _cancelled(channel)
+        return _cancelled(channel, history)
 
     removing = (installed[name], *sim.orphaned_dependencies, *sim.dependent_items)
+    history.orphaned = sorted(i.name for i in sim.orphaned_dependencies)
     if hits := protected.check(removing, _machine(system)):
         names = ", ".join(h.item.name for h in hits)
         raise PlanRejected(f"This would remove something the computer needs: {names}.")
@@ -130,47 +134,64 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel) -> Exit:
         return _finish(channel, Exit.NOTHING_CHANGED, "changed",
                        "The system changed since the Preview. Nothing was changed.")
     if channel.cancel_requested():
-        return _cancelled(channel)
+        return _cancelled(channel, history)
     try:
         system.probe_lock()
     except LockBusy:
-        return _finish(channel, Exit.LOCK_BUSY, "lock_busy",
-                       "Another program is installing or removing software. Nothing was changed.")
+        reason = "Another program is installing or removing software. Nothing was changed."
+        history.finish("failed", reason)
+        return _finish(channel, Exit.LOCK_BUSY, "lock_busy", reason)
 
     # From here the system changes; cancel is refused until the step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
     expected = {i.name for i in removing}
     free_before = shutil.disk_usage(system.root).free
     started = False
+    history.begin()  # from here on, a record on disk says the system may be changing
     try:
         if kept:
             system.mark_manual(kept)
+            _step(channel, history, "keep")
         started = True
         system.remove(name, plan.mode is RemovalMode.REMOVE_COMPLETELY, expected,
                       lambda done, total: channel.emit("progress", done=done, total=total))
     except LockBusy:
-        return _finish(channel, Exit.LOCK_BUSY, "lock_busy",
-                       "Another program is installing or removing software.",
-                       state=_state(backend, expected))
+        reason = "Another program is installing or removing software."
+        history.finish("failed", reason)
+        return _finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=_state(backend, expected))
     except Exception as error:
         code, status = (Exit.INTERRUPTED, "interrupted") if started and not isinstance(
             error, NotStarted) else (Exit.FAILED, "failed")
-        return _finish(channel, code, status, f"The removal did not finish: {error}",
-                       state=_state(backend, expected))
+        reason = f"The removal did not finish: {error}"
+        if started:
+            _step(channel, history, "remove", "failed")
+        history.finish("failed", reason)
+        return _finish(channel, code, status, reason, state=_state(backend, expected))
 
     # Success only once the packages are really gone.
     channel.emit("phase", phase="verifying", cancellable=False)
     remaining = sorted(set(backend.installed_items(expected)))
+    freed = max(shutil.disk_usage(system.root).free - free_before, 0)
     if remaining:
-        return _finish(channel, Exit.FAILED, "failed",
-                       "The removal finished but some packages are still installed.",
-                       state=_state(backend, expected))
+        reason = "The removal finished but some packages are still installed."
+        _step(channel, history, "remove", "failed", freed)
+        history.finish("failed", reason, freed)
+        return _finish(channel, Exit.FAILED, "failed", reason, state=_state(backend, expected))
+    _step(channel, history, "remove", "done", freed)
+    history.finish("done", space_freed=freed)
     return _finish(channel, Exit.OK, "done", "Removed.", removed=sorted(expected),
-                   marked_explicit=kept,
-                   space_freed=max(shutil.disk_usage(system.root).free - free_before, 0))
+                   marked_explicit=kept, space_freed=freed)
 
 
-def _cancelled(channel: Channel) -> Exit:
+def _step(channel: Channel, history: HistoryWriter, name: str, outcome: str = "done",
+          space_freed: int = 0) -> None:
+    """Record a finished step on disk, then tell the window."""
+    history.step(name, outcome, space_freed)
+    channel.emit("step", name=name, outcome=outcome, space_freed=space_freed)
+
+
+def _cancelled(channel: Channel, history: HistoryWriter) -> Exit:
+    history.finish("stopped")  # the user stopped it before any step (cancel is refused once changing)
     return _finish(channel, Exit.NOTHING_CHANGED, "cancelled", "Cancelled. Nothing was changed.")
 
 
