@@ -40,6 +40,8 @@ def _status(entry: HistoryEntry) -> str:
         return _("Failed: {reason}").format(reason=entry.reason) if entry.reason else _("Failed")
     if entry.status == "stopped":
         return _("Stopped by you after step {n}").format(n=entry.stopped_after_step)
+    if entry.reason:
+        return _("Cut off before it finished: {reason}").format(reason=entry.reason)
     return _("Cut off before it finished. Run Repair to check the package system.")
 
 

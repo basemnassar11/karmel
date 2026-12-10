@@ -8,6 +8,7 @@ import pytest
 
 from karmel.helper.protocol import Exit
 from karmel.history import read_history
+from tests.helper.test_helper_failures import break_dependencies, interrupt_dpkg
 from tests.support.helper_run import plan_json, preview_plan, run_helper
 
 
@@ -72,9 +73,53 @@ def test_a_failed_removal_is_recorded_with_the_reason(root):
     assert result.code == Exit.INTERRUPTED
 
     (entry,) = read_history(history_file(root))
-    assert entry.status == "failed"
+    assert entry.status == "interrupted"
     assert "did not finish" in entry.reason
     assert [(s.name, s.outcome) for s in entry.steps] == [("remove", "failed")]
+
+
+def test_an_interrupted_removal_records_the_state_it_left(root):
+    result = run_helper(root, "remove", stdin=plan_json(preview_plan(root, "app")),
+                        env={"KARMEL_HELPER_TEST_DPKG": "dies-mid-package"})
+
+    (entry,) = read_history(history_file(root))
+    assert entry.status == "interrupted"
+    assert result.result["state"] in entry.reason
+    assert "interrupted" in entry.reason.lower() and "Repair" in entry.reason
+
+
+def test_a_removal_that_did_not_take_effect_records_failed_and_the_state(root):
+    result = run_helper(root, "remove", stdin=plan_json(preview_plan(root, "app")),
+                        env={"KARMEL_HELPER_TEST_DPKG": "does-nothing"})
+    assert result.code == Exit.FAILED
+
+    (entry,) = read_history(history_file(root))
+    assert entry.status == "failed"
+    assert "still installed" in entry.reason
+    assert result.result["state"] in entry.reason
+
+
+def test_a_broken_package_system_is_recorded_as_failed_with_its_state(root):
+    plan = preview_plan(root, "app")
+    break_dependencies(root)
+    result = run_helper(root, "remove", stdin=plan_json(plan))
+    assert result.result["status"] == "broken"
+
+    (entry,) = read_history(history_file(root))
+    assert entry.status == "failed" and entry.steps == ()
+    assert "Nothing was changed" in entry.reason
+    assert result.result["state"] in entry.reason and "needy" in entry.reason
+
+
+def test_an_interrupted_dpkg_found_before_starting_is_recorded_with_its_state(root):
+    plan = preview_plan(root, "app")
+    interrupt_dpkg(root, "other")
+    result = run_helper(root, "remove", stdin=plan_json(plan))
+    assert result.result["status"] == "broken"
+
+    (entry,) = read_history(history_file(root))
+    assert entry.status == "failed"
+    assert "other" in entry.reason and "interrupted" in entry.reason.lower()
 
 
 def test_a_busy_lock_is_recorded_as_failed(root):

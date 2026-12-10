@@ -125,7 +125,7 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
         return _finish(channel, Exit.LOCK_BUSY, "lock_busy", reason)
     if problem := describe_problem(system.root):
         reason = "The package system is not in a state to change safely. Nothing was changed."
-        history.finish("failed", f"{reason} {problem}")
+        history.finish("failed", f"{reason} {problem}")  # the state is part of the record
         return _finish(channel, Exit.REFUSED, "broken", reason, state=problem)
 
     try:
@@ -163,17 +163,18 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
                       lambda done, total: channel.emit("progress", done=done, total=total))
     except LockBusy:
         reason = "Another program is installing or removing software."
-        history.finish("failed", reason)
-        return _finish(channel, Exit.LOCK_BUSY, "lock_busy", reason,
-                       state=_state(system.root, backend, expected))
+        state = _state(system.root, backend, expected)
+        history.finish("failed", f"{reason} {state}")
+        return _finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state)
     except Exception as error:
         code, status = (Exit.INTERRUPTED, "interrupted") if started and not isinstance(
             error, NotStarted) else (Exit.FAILED, "failed")
         reason = f"The removal did not finish: {error}"
         if started:
             _step(channel, history, "remove", "failed")
-        history.finish("failed", reason)
-        return _finish(channel, code, status, reason, state=_state(system.root, backend, expected))
+        state = _state(system.root, backend, expected)
+        history.finish(status, f"{reason} {state}")  # "failed" or "interrupted"
+        return _finish(channel, code, status, reason, state=state)
 
     # Success only once the packages are really gone.
     channel.emit("phase", phase="verifying", cancellable=False)
@@ -181,10 +182,10 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
     freed = max(shutil.disk_usage(system.root).free - free_before, 0)
     if remaining:
         reason = "The removal finished but some packages are still installed."
+        state = _state(system.root, backend, expected)
         _step(channel, history, "remove", "failed", freed)
-        history.finish("failed", reason, freed)
-        return _finish(channel, Exit.FAILED, "failed", reason,
-                       state=_state(system.root, backend, expected))
+        history.finish("failed", f"{reason} {state}", freed)
+        return _finish(channel, Exit.FAILED, "failed", reason, state=state)
     _step(channel, history, "remove", "done", freed)
     history.finish("done", space_freed=freed)
     return _finish(channel, Exit.OK, "done", "Removed.", removed=sorted(expected),
