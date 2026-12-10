@@ -93,9 +93,9 @@ fi
 
 run lxc exec "$NAME" -- mkdir -p "$IN_VM"
 if ((DRY)); then
-    echo "+ tar -C $REPO -cf - karmel data scripts tests/vm | lxc exec $NAME -- tar -C $IN_VM -xf -"
+    echo "+ tar -C $REPO -cf - karmel data debian pyproject.toml scripts tests/vm | lxc exec $NAME -- tar -C $IN_VM -xf -"
 else
-    tar -C "$REPO" --exclude=__pycache__ -cf - karmel data scripts tests/vm | lxc exec "$NAME" -- tar -C "$IN_VM" -xf -
+    tar -C "$REPO" --exclude=__pycache__ -cf - karmel data debian pyproject.toml scripts tests/vm | lxc exec "$NAME" -- tar -C "$IN_VM" -xf -
 fi
 run lxc exec "$NAME" -- bash "$IN_VM/tests/vm/provision.sh"
 

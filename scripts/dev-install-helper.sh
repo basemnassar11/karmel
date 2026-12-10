@@ -5,7 +5,8 @@
 # polkit runs the helper as root, so it must never be a file you can write to.
 # This copies the helper and the karmel package to root-owned locations instead of
 # pointing polkit at this checkout. Re-run it after changing helper code.
-# The .deb will do the same installation (the .deb ticket replaces this script).
+# The .deb installs the same files to the same paths; use one or the other. The VM tests use this
+# script, except deb_install.sh, which swaps it for the .deb and back.
 set -euo pipefail
 
 POLICY=/usr/share/polkit-1/actions/io.github.basemnassar11.Karmel.policy
