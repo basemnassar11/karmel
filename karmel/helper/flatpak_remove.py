@@ -40,7 +40,7 @@ def remove_flatpak(plan: Plan, channel: Channel, history: HistoryWriter, user: U
         user_data = [check_leftover_path(text, user.home, {app_id}) for text in plan.user_data]
     except UnsafePath as error:
         raise PlanRejected(str(error)) from None
-    installations, transactions = _libflatpak(plan, test_root, environ)
+    installations, transactions = _libflatpak(plan.per_user, test_root, environ)
     machine = read_machine_facts(test_root or "/", environ={})
     measured = user.home if plan.per_user else (test_root or SYSTEM_INSTALLATION)
 
@@ -132,16 +132,18 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
         message = message or "The removal finished but the Flatpak is still installed."
         return {"status": "failed", "message": message, "state": f"{item.name} is still installed."}
     freed = max(_free(measured) - free_before, 0)
-    steps = [_unused_runtimes(backend, plan, sim, machine, measured).to_dict()] if UNUSED_STEP in plan.steps else []
+    steps = ([_unused_runtimes(backend, plan.per_user, sim.unused_refs, machine, measured).to_dict()]
+             if UNUSED_STEP in plan.steps else [])
     return {"status": "done", "space_freed": freed, "steps": steps}
 
 
-def _unused_runtimes(backend: FlatpakBackend, plan: Plan, sim, machine, measured: Path) -> StepResult:
+def _unused_runtimes(backend: FlatpakBackend, per_user: bool, previewed, machine, measured: Path) -> StepResult:
     """The Cleanup Step: uninstall the runtimes and extensions the Preview showed, and only those
-    that are still unused now that the item is gone, in the installation it was in."""
+    that are still unused now that the item is gone, in the installation of that kind (the
+    standalone "Clean up system" runs it once in each)."""
     try:
-        unused = backend.unused_now(plan.per_user)
-        items = [i for i in sim.unused_refs if i.flatpak.ref in unused]
+        unused = backend.unused_now(per_user)
+        items = [i for i in previewed if i.flatpak.ref in unused]
         if hits := protected.check(items, machine):
             return StepResult(UNUSED_STEP, "skipped", reason=(
                 "It would remove something the computer needs: " + ", ".join(h.item.name for h in hits) + "."))
@@ -149,8 +151,8 @@ def _unused_runtimes(backend: FlatpakBackend, plan: Plan, sim, machine, measured
             return StepResult(UNUSED_STEP, "done")
         refs = [i.flatpak.ref for i in items]
         free_before = _free(measured)
-        backend.uninstall(refs, plan.per_user)
-        if left := backend.still_installed(refs, plan.per_user):
+        backend.uninstall(refs, per_user)
+        if left := backend.still_installed(refs, per_user):
             raise RuntimeError(f"Still there afterwards: {', '.join(sorted(left))}.")
         return StepResult(UNUSED_STEP, "done", _free(measured) - free_before, cleaned=tuple(i.name for i in items))
     except Exception as error:  # any failure is this step's, reported with its reason
@@ -161,20 +163,20 @@ def _free(measured: Path) -> int:
     return shutil.disk_usage(measured if measured.exists() else "/").free
 
 
-def _libflatpak(plan: Plan, test_root: Path | None, environ: Mapping[str, str]):
-    """(installations, transactions) for this plan: only the installation kind it names, so the
+def _libflatpak(per_user: bool, test_root: Path | None, environ: Mapping[str, str]):
+    """(installations, transactions) for one installation kind, so the
     root helper never looks at a user installation and the user's child never at the system one.
     Both are called where the work runs, after the child has set its environment."""
     transactions = None
 
     def provide():
-        return load_installations(system=not plan.per_user, user=plan.per_user)
+        return load_installations(system=not per_user, user=per_user)
 
     if test_root and TEST_FLATPAK_VAR in environ:  # test mode never runs as root
         from tests.support.fake_flatpak import state_providers
 
         provide, transactions = state_providers(environ[TEST_FLATPAK_VAR])
-    return (lambda: [i for i in provide() if i.get_is_user() == plan.per_user]), transactions
+    return (lambda: [i for i in provide() if i.get_is_user() == per_user]), transactions
 
 
 def _child_env(user: UserSide) -> dict[str, str]:
