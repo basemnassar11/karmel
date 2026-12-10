@@ -44,10 +44,24 @@ class SnapdClient:
             body["purge"] = True
         if revision is not None:
             body["revision"] = revision
-        change = self._request("POST", f"/v2/snaps/{name}", body).get("change", "")
-        if not _CHANGE_ID.fullmatch(str(change)):
-            raise SnapdError("snapd did not say which change it started")
-        return str(change)
+        return _change_id(self._request("POST", f"/v2/snaps/{name}", body))
+
+    def install(self, name: str, channel: str, classic: bool = False, devmode: bool = False) -> str:
+        """Ask snapd to install a snap from the store, from this channel. Returns the change id.
+
+        name and channel must already be validated (a URL and a JSON body, never a shell). classic and
+        devmode are sent only when the snap was installed that way before.
+        """
+        body: dict = {"action": "install", "channel": channel}
+        if classic:
+            body["classic"] = True
+        if devmode:
+            body["devmode"] = True
+        return _change_id(self._request("POST", f"/v2/snaps/{name}", body))
+
+    def restore(self, set_id: int, name: str) -> str:
+        """Ask snapd to restore this snap's data from a snapshot set. Returns the change id."""
+        return _change_id(self._request("POST", "/v2/snapshots", {"action": "restore", "set": set_id, "snaps": [name]}))
 
     def wait(self, change_id: str, progress: Callable[[int, int], None] | None = None) -> None:
         """Poll until the change is ready. Returns when it is Done; raises SnapdError otherwise.
@@ -78,3 +92,10 @@ class SnapdClient:
             result = answer.get("result") or {}
             raise SnapdError(result.get("message", "snapd refused the request"), result.get("kind", ""))
         return answer
+
+
+def _change_id(answer: dict) -> str:
+    change = answer.get("change", "")
+    if not _CHANGE_ID.fullmatch(str(change)):
+        raise SnapdError("snapd did not say which change it started")
+    return str(change)

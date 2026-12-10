@@ -6,6 +6,7 @@ import http.client
 import json
 import re
 import socket
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -15,9 +16,18 @@ from karmel.backends.base import (
 from karmel.core.model import (
     CleanupEntry, InstalledItem, ShippedPrivileges, Simulation, SnapFacts, Source,
 )
+from karmel.core.reinstall import Offer
 from karmel.i18n import _
 
 SNAPD_SOCKET = "/run/snapd.socket"
+
+
+class SnapdRefused(OSError):
+    """snapd answered a read with an error; `kind` is its own name for it (snap-not-found...)."""
+
+    def __init__(self, message: str, kind: str = ""):
+        super().__init__(message)
+        self.kind = kind
 
 
 class _UnixConnection(http.client.HTTPConnection):
@@ -53,7 +63,7 @@ class SnapBackend(SourceBackend):
         finally:
             conn.close()
         if body.get("type") == "error":
-            raise OSError(body["result"].get("message", "snapd error"))
+            raise SnapdRefused(body["result"].get("message", "snapd error"), body["result"].get("kind", ""))
         return body["result"]
 
     def list_items(
@@ -108,6 +118,42 @@ class SnapBackend(SourceBackend):
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("Snap execution arrives with the Removal ticket")
+
+    def offer(self, item: str, details=None) -> Offer:
+        """What the Snap Store offers for a removed snap in the channel it tracked, and the
+        backup snapshot snapd still holds. Reads only (snapd's find asks the store)."""
+        details = details or {}
+        if self._get(f"/v2/snaps?snaps={item}"):
+            return Offer(installed=True)
+        channel = normal_channel(str(details.get("channel", "")))
+        try:
+            found = [s for s in self._get(f"/v2/find?name={item}") if s["name"] == item]
+        except SnapdRefused as error:
+            if error.kind != "snap-not-found":
+                return Offer(problem=_("The Snap Store did not answer: {why}").format(why=error))
+            found = []
+        offer = Offer(where=channel, snapshot=self._snapshot(item))
+        info = found[0].get("channels", {}).get(channel) if found else None
+        if info is None:
+            return offer
+        offer = replace(offer, offered=True, version=info["version"], build=info["version"])
+        recorded = details.get("confinement", info["confinement"])
+        if info["confinement"] != recorded:
+            return replace(offer, problem=_(
+                "It is now offered with {new} confinement instead of {old}, so Karmel will not reinstall it.").format(
+                new=info["confinement"], old=recorded))
+        return offer
+
+    def _snapshot(self, name: str) -> int:
+        """The newest snapshot set snapd still has of this snap; 0 for none."""
+        sets = [s["id"] for s in self._get("/v2/snapshots") if any(x["snap"] == name for x in s["snapshots"])]
+        return max(sets, default=0)
+
+
+def normal_channel(channel: str) -> str:
+    """snapd's own spelling of a channel: "stable" is "latest/stable"; unknown means stable."""
+    channel = channel or "stable"
+    return channel if "/" in channel else f"latest/{channel}"
 
 
 def _item(snap: dict, interfaces: tuple[str, ...]) -> InstalledItem:

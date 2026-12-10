@@ -65,6 +65,16 @@ step_outcomes() {
     python3 -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1]) if l.strip()][-1]; print(*("%s:%s" % (s["name"], s["outcome"]) for s in r.get("steps", [])))' "$WORK/events"
 }
 
+# make_reinstall_plan SOURCE ITEM [--restore]: confirm the Preview of reinstalling ITEM (a package, a
+# snap, or a Flatpak app id; SOURCE is apt, snap or flatpak) as the test user, from the newest finished
+# removal of it in the History. Writes $WORK/plan.json; prints the Preview (see make_reinstall_plan.py).
+make_reinstall_plan() {
+    install -d -m 0755 /srv/karmel-vm
+    install -m 0644 /root/karmel/tests/vm/make_reinstall_plan.py /srv/karmel-vm/make_reinstall_plan.py
+    runuser -u karmel-test -- env HOME="$(getent passwd karmel-test | cut -d: -f6)" PYTHONPATH=/usr/lib/karmel \
+        PYTHONDONTWRITEBYTECODE=1 python3 /srv/karmel-vm/make_reinstall_plan.py "$1" "$2" "$WORK/plan.json" "${@:3}"
+}
+
 # last_event_status: the "status" of the helper's final result line.
 last_event_status() {
     python3 -c 'import json,sys; print([json.loads(l) for l in open(sys.argv[1]) if l.strip()][-1]["status"])' "$WORK/events"

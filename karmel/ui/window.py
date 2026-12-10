@@ -48,7 +48,7 @@ class MainWindow(Adw.ApplicationWindow):
         header = Adw.HeaderBar()
         header.pack_end(self._show_system)
         history = Gtk.Button(label=_("History"))
-        history.connect("clicked", lambda _b: HistoryDialog().present(self))
+        history.connect("clicked", lambda _b: HistoryDialog(on_reinstalled=self._start_scan).present(self))
         header.pack_start(history)
 
         self._stack = Gtk.Stack()

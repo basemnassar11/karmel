@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import abc
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from karmel.core.model import InstalledItem, RemovalMode, Simulation, Source
+from karmel.core.reinstall import Offer
 
 # progress(done, total) reports scan progress; cancelled() says whether to stop.
 ProgressFn = Callable[[int, int], None]
@@ -54,3 +55,9 @@ class SourceBackend(abc.ABC):
     @abc.abstractmethod
     def execute(self, item: InstalledItem):
         """Remove item for real. Only ever called from the privileged helper."""
+
+    def offer(self, item: str, details: Mapping[str, object]) -> Offer:
+        """What this Source offers now for a removed item: `item` as the History named it (a
+        package name, a snap name, a Flatpak ref) and `details` as it recorded them. Read-only.
+        Only the Sources a Reinstall can use (APT, Snap, Flatpak) implement it."""
+        raise NotImplementedError(f"{self.source.label} items cannot be reinstalled")
