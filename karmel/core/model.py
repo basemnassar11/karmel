@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 
 class Source(enum.Enum):
@@ -133,6 +134,9 @@ class InstalledItem:
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
     file_facts: FileFacts | None = None  # AppImage and Manual Install only
     flatpak: FlatpakFacts | None = None  # set for Flatpak items only
+    # Names its user data may carry besides the item's own name (Leftover User Data).
+    launcher_ids: tuple[str, ...] = ()  # .desktop file names without ".desktop"
+    wm_classes: tuple[str, ...] = ()  # StartupWMClass values
 
 
 class RemovalMode(enum.Enum):
@@ -161,6 +165,15 @@ class Simulation:
 
 
 @dataclass(frozen=True)
+class LeftoverEntry:
+    """A folder of Leftover User Data offered in the Preview. Nothing here deletes it."""
+
+    path: Path
+    size: int  # bytes
+    ticked: bool  # pre-ticked: only under "Remove completely"
+
+
+@dataclass(frozen=True)
 class Preview:
     """The simulated result of a Removal, shown before anything changes."""
 
@@ -170,6 +183,7 @@ class Preview:
     kept_dependencies: tuple[InstalledItem, ...]
     dependent_items: tuple[InstalledItem, ...]
     space_freed: int
+    leftover_user_data: tuple[LeftoverEntry, ...] = ()
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:
