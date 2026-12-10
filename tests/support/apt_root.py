@@ -18,6 +18,20 @@ _SUITE = "noble"
 _LISTS_FILE = f"fixture.test_ubuntu_dists_{_SUITE}_main_binary-{ARCH}_Packages"
 
 
+@dataclass(frozen=True)
+class Repo:
+    """A configured repository, as apt sees it in its lists."""
+
+    site: str = "archive.ubuntu.test"
+    origin: str = "Ubuntu"
+    suite: str = "noble"
+    component: str = "main"
+    signed: bool = True
+
+
+UBUNTU_MAIN = Repo()
+
+
 @dataclass
 class _Package:
     name: str
@@ -28,6 +42,7 @@ class _Package:
     essential: bool
     depends: str
     description: str
+    repos: tuple[Repo, ...] = ()
 
 
 @dataclass
@@ -56,6 +71,7 @@ class AptRoot:
         description: str = "A fixture package",
         launcher: str | None = None,
         installed_at: datetime | None = None,
+        repos: tuple[Repo, ...] = (),
     ) -> None:
         """Add a package to the dpkg status file.
 
@@ -64,10 +80,12 @@ class AptRoot:
         launcher: the text of the package's .desktop file, installed under
         /usr/share/applications (see desktop_entry()).
         installed_at: when dpkg last installed it (the mtime of its .list file).
+        repos: the repositories offering exactly this version; none means a
+        local .deb or a repository that has since been removed.
         """
         self._installed.append(
             _Package(name, version, installed_size_kb, section, priority,
-                     essential, depends, description)
+                     essential, depends, description, repos)
         )
         if auto:
             self._auto.add(name)
@@ -95,9 +113,14 @@ class AptRoot:
         (root / "etc/apt/apt.conf").write_text(
             f'APT::Architecture "{ARCH}";\nAPT::Architectures {{ "{ARCH}"; }};\n'
         )
+        repos = sorted({r for p in self._installed for r in p.repos},
+                       key=lambda r: (r.site, r.suite, r.component))
         (root / "etc/apt/sources.list").write_text(
             f"deb [trusted=yes] http://fixture.test/ubuntu {_SUITE} main\n"
+            + "".join(_sources_line(r) for r in repos)
         )
+        for repo in repos:
+            self._write_repo_lists(root / "var/lib/apt/lists", repo, repos)
         (root / "var/lib/dpkg/status").write_text(
             "".join(_stanza(p, installed=True) for p in self._installed)
         )
@@ -122,6 +145,26 @@ class AptRoot:
         for app, text in self._desktop.items():
             (root / app.lstrip("/")).write_text(text)
         return root
+
+
+    def _write_repo_lists(self, lists: Path, repo: Repo, repos: list[Repo]) -> None:
+        prefix = f"{repo.site}_ubuntu_dists_{repo.suite}"
+        siblings = [r for r in repos if (r.site, r.suite) == (repo.site, repo.suite)]
+        if repo is siblings[0]:
+            (lists / f"{prefix}_InRelease").write_text(
+                f"Origin: {repo.origin}\nLabel: {repo.origin}\nSuite: {repo.suite}\n"
+                f"Codename: {repo.suite}\nArchitectures: {ARCH}\n"
+                f"Components: {' '.join(r.component for r in siblings)}\n"
+            )
+        packages = [p for p in self._installed if repo in p.repos]
+        (lists / f"{prefix}_{repo.component}_binary-{ARCH}_Packages").write_text(
+            "".join(_stanza(p, installed=False) for p in packages)
+        )
+
+
+def _sources_line(repo: Repo) -> str:
+    trust = "yes" if repo.signed else "no"
+    return f"deb [trusted={trust}] http://{repo.site}/ubuntu {repo.suite} {repo.component}\n"
 
 
 def desktop_entry(*, no_display: bool = False, icon: str | None = None) -> str:

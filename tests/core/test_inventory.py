@@ -75,3 +75,10 @@ def test_progress_is_reported_across_sources(machine):
     scan([machine], progress=lambda done, total: seen.append((done, total)))
 
     assert seen[-1] == (7, 7)
+
+
+def test_scan_rates_every_item_so_the_trust_filter_has_something_to_match(machine):
+    from karmel.core.model import TrustRating
+
+    # The fixture debs come from no repository, so each is Unverified.
+    assert {i.trust_rating for i in scan([machine]).items} == {TrustRating.UNVERIFIED}

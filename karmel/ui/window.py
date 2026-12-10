@@ -11,7 +11,7 @@ from karmel.core.inventory import Inventory
 from karmel.core.model import InstalledItem, Source, TrustRating
 from karmel.i18n import _
 from karmel.ui.details_text import details, sort_label
-from karmel.ui.row_text import describe, unavailable_notice
+from karmel.ui.row_text import TRUST_NOTE, describe, unavailable_notice
 from karmel.ui.scan_worker import ScanWorker
 
 
@@ -110,6 +110,10 @@ class MainWindow(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, width_request=280)
         box.append(self._icon)
         box.append(self._facts)
+        note = Gtk.Label(label=TRUST_NOTE, xalign=0, wrap=True, margin_start=12, margin_end=12,
+                         margin_bottom=12)
+        note.add_css_class("dim-label")
+        box.append(note)
         return Gtk.ScrolledWindow(child=box)
 
     def _build_message_page(self) -> Gtk.Widget:
@@ -130,20 +134,24 @@ class MainWindow(Adw.ApplicationWindow):
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         text.append(title)
         text.append(subtitle)
+        trust = Gtk.Label(halign=Gtk.Align.END)
         size = Gtk.Label(halign=Gtk.Align.END)
         size.add_css_class("dim-label")
         row = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
         row.append(text)
+        row.append(trust)
         row.append(size)
         list_item.set_child(row)
 
     def _bind_row(self, _factory, list_item):
         row = list_item.get_child()
         text, size = row.get_first_child(), row.get_last_child()
+        trust = text.get_next_sibling()
         title, subtitle = text.get_first_child(), text.get_last_child()
         described = describe(list_item.get_item().item)
         title.set_label(described.title)
         subtitle.set_label(described.subtitle)
+        trust.set_label(described.trust)
         size.set_label(described.size)
 
     # -- browsing ---------------------------------------------------------

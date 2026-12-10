@@ -10,7 +10,7 @@ import apt
 import apt_pkg
 
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
-from karmel.core.model import InstalledItem, Source
+from karmel.core.model import AptRepo, InstalledItem, Source
 
 
 class AptBackend(SourceBackend):
@@ -55,6 +55,11 @@ class AptBackend(SourceBackend):
             description=pkg.installed.summary,
             icon=_desktop_icon(launcher) if launcher else "",
             installed_date=_mtime(listing),
+            apt_repos=tuple(
+                AptRepo(o.origin, o.archive, o.component, o.site, o.trusted)
+                for o in pkg.installed.origins
+                if o.archive != "now"  # dpkg's own record of the install, not a repository
+            ),
         )
 
     def _initial_packages(self) -> set[str]:

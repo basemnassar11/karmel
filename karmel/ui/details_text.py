@@ -7,6 +7,7 @@ from gi.repository import GLib
 from karmel.core.browse import SortKey
 from karmel.core.model import InstalledItem
 from karmel.i18n import _
+from karmel.ui.row_text import details as trust_details
 
 
 def date_label() -> str:
@@ -25,6 +26,7 @@ def details(item: InstalledItem) -> list[tuple[str, str]]:
         GLib.DateTime.new_from_unix_local(int(when.timestamp())).format("%-d %b %Y")
         if when else _("Unknown")
     )
+    trust = trust_details(item)
     return [
         (_("Name"), item.name),
         (_("Version"), item.version),
@@ -32,6 +34,8 @@ def details(item: InstalledItem) -> list[tuple[str, str]]:
         (_("Size"), GLib.format_size(item.installed_size)),
         (date_label(), date),
         (_("Description"), item.description or _("No description")),
+        (_("Trust Rating"), trust.rating),
+        (_("Evidence"), "\n".join(f"• {line}" for line in trust.evidence)),
         (_("Explicitly installed"),
          _("Yes") if item.explicitly_installed else _("No, installed as a dependency")),
     ]

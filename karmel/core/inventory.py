@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core.classification import is_application
-from karmel.core.model import InstalledItem, Source
+from karmel.core.model import InstalledItem, Source, TrustRating
+from karmel.core.trust import rate
 
 
 @dataclass
@@ -42,5 +43,8 @@ def scan(
         if not backend.is_available():
             inventory.unavailable.append(backend.source)
             continue
-        inventory.items += backend.list_items(progress, cancelled)
+        inventory.items += [
+            replace(i, trust_rating=TrustRating[rate(i).level.name])  # same four names
+            for i in backend.list_items(progress, cancelled)
+        ]
     return inventory
