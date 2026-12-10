@@ -17,7 +17,6 @@ from pathlib import Path
 from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_installations
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
-from karmel.helper.left_behind_cleanup import flatpak_footprint
 from karmel.helper.ops import CHANGED, TRASH_NOTE, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import FLATPAK_STEPS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.user_files import UnsafePath, check_leftover_path
@@ -88,7 +87,7 @@ def remove_flatpak(run: Run) -> Exit:
     for result in steps:  # the Removal is done whatever its Cleanup Steps did
         step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
     if LEFT_BEHIND_STEP in plan.steps:
-        steps.append(run_left_behind(run, flatpak_footprint(app_id, user.home)))
+        steps.append(run_left_behind(run))
     trashed, failed = trash_user_data(user_data, run)
     total = max(done["space_freed"] + sum(r.space_freed for r in steps), 0)
     history.finish("done", space_freed=total)

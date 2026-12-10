@@ -28,7 +28,8 @@ class PreviewDialog(Adw.Dialog):
                  inventory: Sequence[InstalledItem] = (),
                  launcher: Launcher | None = None,
                  on_removed: Callable[[], None] = lambda: None,
-                 on_repair: Callable[[], None] = lambda: None):
+                 on_repair: Callable[[], None] = lambda: None,
+                 home: Path | None = None, system_root: Path = Path("/")):
         super().__init__(title=item.name, content_width=480, content_height=560)
         self._launcher = launcher or Launcher()
         self._on_removed = on_removed  # called when something was removed: the list is stale
@@ -38,6 +39,8 @@ class PreviewDialog(Adw.Dialog):
         self._backend = backend
         self._item = item
         self._machine = read_machine_facts()
+        self._home = home or Path.home()  # where the Preview looks for Leftover User Data and entries
+        self._system_root = system_root
         self._inventory = inventory
         self._leftover_ticks: dict[Path, bool] = {}  # the user's changes to the mode's defaults
         self._step_ticks: dict[CleanupKind, bool] = {}  # likewise for Cleanup Steps
@@ -140,7 +143,7 @@ class PreviewDialog(Adw.Dialog):
         self._stack.set_visible_child_name("working")
         worker = PreviewWorker(
             self._backend, self._item, self._mode, frozenset(self._keep), self._machine,
-            inventory=self._inventory, home=Path.home(), system_root=Path("/"),
+            inventory=self._inventory, home=self._home, system_root=self._system_root,
             on_progress=lambda d, t: self._current(worker) and self._progress.set_fraction(d / t),
             on_done=lambda p: self._current(worker) and self._show(p),
             on_cancelled=lambda: None,
@@ -261,11 +264,9 @@ class PreviewDialog(Adw.Dialog):
     def _ticked_steps(self, preview: Preview) -> list[CleanupKind]:
         """The Cleanup Steps to run after the Removal: those with something to clean and still
         ticked. A step skipped for a Protected Item is sent too, so the summary can say so. The
-        left-behind step is sent even with nothing found now: entries that only start dangling
-        after the Removal are still cleaned."""
+        Left-behind Entries this Removal will leave are in the Preview, so a step with none is not sent."""
         return [s.kind for s in preview.cleanup_steps
-                if (s.entries or s.kind is CleanupKind.LEFT_BEHIND)
-                and (s.skipped or self._step_ticks.get(s.kind, True))]
+                if s.entries and (s.skipped or self._step_ticks.get(s.kind, True))]
 
     def _start_operation(self) -> None:
         """Confirm: send exactly the Preview on screen. pkexec shows the password dialog."""

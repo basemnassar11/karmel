@@ -39,8 +39,10 @@ def activate(app):
     window.present()
     backend = AptBackend(root)
     item = next(i for i in backend.list_items() if i.name == "app")
+    # The Preview looks at the fixture, never at this machine's own home folder and system.
     dialog = PreviewDialog(backend, item, backend.list_items(), launcher=launcher,
-                           on_removed=lambda: removed.append(True))
+                           on_removed=lambda: removed.append(True),
+                           home=Path(tempfile.mkdtemp()), system_root=Path(root))
     dialog.present(window)
     clicked = []
 

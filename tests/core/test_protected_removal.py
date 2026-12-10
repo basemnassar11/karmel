@@ -156,3 +156,16 @@ def test_an_ordinary_package_gets_no_metapackage_treatment(apt_root):
 
     assert [i.name for i in p.orphaned_dependencies] == ["lib"]
     assert p.warnings == ()
+
+
+def test_removing_ubuntu_desktop_marks_every_installed_dependency_explicit_not_only_the_orphans(apt_root):
+    apt_root.add_installed("ubuntu-desktop", depends="calc-app, shared-lib")
+    apt_root.add_installed("calc-app", auto=True, depends="shared-lib", launcher=desktop_entry())
+    apt_root.add_installed("shared-lib", auto=True)  # something else needs it too: not an orphan
+    apt_root.add_installed("other-app", depends="shared-lib")
+    backend = AptBackend(apt_root.build())
+
+    p = plan(backend, "ubuntu-desktop")
+
+    assert p.mark_explicit == ("calc-app", "shared-lib")
+    assert [i.name for i in p.kept_dependencies] == ["calc-app", "shared-lib"]

@@ -22,7 +22,6 @@ from karmel.core.system_cleanup import cleanup_fingerprint, simulate_cleanup
 from karmel.helper.apt_system import LockBusy
 from karmel.helper.cleanup import previewed_sets, run_steps
 from karmel.helper.flatpak_remove import SYSTEM_INSTALLATION, UNUSED_STEP, _child_env, _libflatpak, _unused_runtimes
-from karmel.helper.left_behind_cleanup import Footprint
 from karmel.helper.ops import CHANGED, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import APT_STEPS, LEFT_BEHIND_STEP, SNAP_STEPS, Exit, StepResult
@@ -76,7 +75,7 @@ def system_cleanup(run: Run) -> Exit:
     if UNUSED_STEP in plan.steps:
         record(_unused_runtimes_everywhere(system_flatpak, sim.unused_refs, user_refs, user, test_root, environ, machine))
     if LEFT_BEHIND_STEP in plan.steps:
-        results.append(run_left_behind(run, Footprint()))
+        results.append(run_left_behind(run))
 
     total = max(sum(r.space_freed for r in results), 0)
     history.finish("done", space_freed=total)  # a failed or skipped step does not undo the others

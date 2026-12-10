@@ -17,10 +17,8 @@ from karmel.ui.preview_text import ConfirmText
 
 def ticked_steps(preview: CleanupPreview, ticks: dict[CleanupKind, bool]) -> list[CleanupKind]:
     """The steps to send: those still ticked (every one is by default), and a step skipped for a
-    Protected Item too, so the summary can say so. The left-behind step is sent even with nothing
-    found now, as for a Removal; any other step with nothing to clean is left out."""
-    return [s.kind for s in preview.steps
-            if (s.entries or s.kind is CleanupKind.LEFT_BEHIND) and (s.skipped or ticks.get(s.kind, True))]
+    Protected Item too, so the summary can say so. A step with nothing to clean is left out."""
+    return [s.kind for s in preview.steps if s.entries and (s.skipped or ticks.get(s.kind, True))]
 
 
 def cleanup_confirm_text(preview: CleanupPreview, ticks: dict[CleanupKind, bool]) -> ConfirmText:

@@ -31,8 +31,9 @@ def check_leftover_path(text: str, home: Path, names: Iterable[str]) -> Path:
     raise UnsafePath(f"{text!r} is not Leftover User Data that was offered for this item.")
 
 
-def check_on_disk(path: Path, home: Path) -> None:
-    """A regular file or a directory below home, and no symlink at or above it (below home)."""
+def check_on_disk(path: Path, home: Path, allow_link: bool = False) -> None:
+    """A regular file or a directory below home, and no symlink at or above it (below home).
+    With `allow_link`, the path itself may be a link (it is the link that moves, never its target)."""
     try:
         relative = path.relative_to(home)
     except ValueError:
@@ -46,13 +47,15 @@ def check_on_disk(path: Path, home: Path) -> None:
             mode = os.lstat(current).st_mode
         except OSError:
             raise UnsafePath(f"{path} does not exist.") from None
-        if stat.S_ISLNK(mode):
+        if stat.S_ISLNK(mode) and not (allow_link and current == path):
             raise UnsafePath(f"{current} is a link, so {path} could lead outside your home folder.")
+    if allow_link and stat.S_ISLNK(mode):
+        return
     if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
         raise UnsafePath(f"{path} is not a regular file or a folder.")
 
 
-def trash_paths(paths: Iterable[Path], home: Path) -> dict[str, str]:
+def trash_paths(paths: Iterable[Path], home: Path, allow_link: bool = False) -> dict[str, str]:
     """Move each path to the Trash of the user this process is. Returns path -> "" when it
     moved, or the reason it did not. One failure never stops the others. Never deletes."""
     from gi.repository import Gio, GLib  # after the fork: GLib state is then the child's own
@@ -60,7 +63,7 @@ def trash_paths(paths: Iterable[Path], home: Path) -> dict[str, str]:
     outcomes: dict[str, str] = {}
     for path in paths:
         try:
-            check_on_disk(path, home)
+            check_on_disk(path, home, allow_link)
             Gio.File.new_for_path(str(path)).trash(None)
             outcomes[str(path)] = ""
         except UnsafePath as error:

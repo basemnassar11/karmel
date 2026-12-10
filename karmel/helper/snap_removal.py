@@ -17,7 +17,6 @@ from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import CleanupKind, RemovalMode
 from karmel.helper.channel import Channel
-from karmel.helper.left_behind_cleanup import snap_footprint
 from karmel.helper.ops import TRASH_NOTE, Run, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import LEFT_BEHIND_STEP, SNAP_STEPS, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.snapd_client import SnapdClient, SnapdError
@@ -80,7 +79,6 @@ def remove_snap(run: Run) -> Exit:
     # From here the system changes; cancel is refused until the step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
     free_before = _free(root)
-    footprint = snap_footprint(name, item.launcher_ids)
     history.begin()
     started = False
     try:
@@ -112,7 +110,7 @@ def remove_snap(run: Run) -> Exit:
     problems = _remove_old_revisions(plan, channel, history, snapd, root)
     steps = []
     if LEFT_BEHIND_STEP in plan.steps:
-        steps.append(run_left_behind(run, footprint))
+        steps.append(run_left_behind(run))
     total = max(_free(root) - free_before, freed)
     note = f"Old versions could not be removed: {'; '.join(problems)}" if problems else ""
     trashed, failed = trash_user_data(user_data, run)

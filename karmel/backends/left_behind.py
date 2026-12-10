@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from karmel.backends.desktop_entry import exec_program, read_entry
+from karmel.backends.footprint import Footprint
 from karmel.core.model import LeftBehindEntry, LeftBehindKind
 
 _UNIT_DIRS = ("etc/systemd/system", "usr/lib/systemd/system", "lib/systemd/system")
@@ -27,15 +28,18 @@ _MIME_GROUPS = ("Added Associations", "Default Applications")
 _DSH_ENABLED = "var/lib/systemd/deb-systemd-helper-enabled"
 
 
-def find_left_behind(root: Path, home: Path | None) -> tuple[LeftBehindEntry, ...]:
-    scan = _Scan(root, home)
+def find_left_behind(root: Path, home: Path | None, gone: Footprint | None = None) -> tuple[LeftBehindEntry, ...]:
+    """The dangling entries now; with `gone`, those that would dangle if that Footprint's files (and
+    launchers) were removed: what a Removal is going to leave behind."""
+    scan = _Scan(root, home, gone)
     return (*scan.systemd_links(), *scan.autostart(), *scan.mime_associations())
 
 
 class _Scan:
-    def __init__(self, root: Path, home: Path | None):
+    def __init__(self, root: Path, home: Path | None, gone: Footprint | None = None):
         self.root = root
         self.home = home
+        self.gone = gone
         self.owned = self._dpkg_owned()
         self._launchers: set[str] | None = None
 
@@ -73,7 +77,9 @@ class _Scan:
 
     def _exists(self, path: Path) -> bool:
         resolved = self._resolve(path)
-        return resolved is not None and resolved.exists()
+        if resolved is None or not resolved.exists():
+            return False
+        return not (self.gone and (self.gone.has(self._logical(path)) or self.gone.has(self._logical(resolved))))
 
     def _package_owned(self, path: Path) -> bool:
         logical = self._logical(path)
@@ -157,7 +163,7 @@ class _Scan:
         for group in _MIME_GROUPS:
             for mime, value in parser.items(group) if parser.has_section(group) else ():
                 for desktop_id in filter(None, value.split(";")):
-                    if desktop_id not in self._launcher_ids():
+                    if desktop_id not in self._launcher_ids() or (self.gone and self.gone.has_launcher(desktop_id)):
                         yield LeftBehindEntry(LeftBehindKind.MIME_ASSOCIATION, f, f"{mime}: {desktop_id}")
 
     def _launcher_ids(self) -> set[str]:
@@ -169,6 +175,7 @@ class _Scan:
                          self.home / ".local/share/flatpak/exports/share/applications"]
             self._launchers = {
                 str(f.relative_to(d)).replace("/", "-") for d in dirs for f in d.rglob("*.desktop")
+                if not (self.gone and self.gone.has(self._logical(f)))
             }
         return self._launchers
 

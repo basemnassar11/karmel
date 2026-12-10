@@ -13,7 +13,7 @@ from pathlib import Path
 from karmel.core.protected import MachineFacts
 from karmel.helper.apt_system import AptSystem
 from karmel.helper.channel import Channel
-from karmel.helper.left_behind_cleanup import Commands, Footprint, clean_left_behind
+from karmel.helper.left_behind_cleanup import Commands, clean_left_behind
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import Exit, Plan, StepResult
 from karmel.helper.user_files import trash_paths
@@ -75,13 +75,14 @@ def machine_facts(run: Run) -> MachineFacts:
     return read_machine_facts(run.root, environ={"XDG_CURRENT_DESKTOP": run.plan.session})
 
 
-def run_left_behind(run: Run, footprint: Footprint) -> StepResult:
+def run_left_behind(run: Run) -> StepResult:
     """The Left-behind Entries step, after the Removal (any Source). Like every step, it never
     changes the Removal's outcome; what it did and did not do is in the step's record."""
     user = run.user
     env = {"PATH": "/usr/bin:/bin", "HOME": str(user.home), "USER": user.name, "LOGNAME": user.name,
-           "XDG_RUNTIME_DIR": f"/run/user/{user.uid}", "LC_ALL": "C.UTF-8"}
-    result = clean_left_behind(run.plan, footprint, run.root, user.home, user.uid, env, user.commands)
+           "XDG_RUNTIME_DIR": f"/run/user/{user.uid}", "XDG_DATA_HOME": str(user.home / ".local/share"),
+           "LC_ALL": "C.UTF-8"}
+    result = clean_left_behind(run.plan, run.root, user.home, user.uid, env, user.commands)
     step(run.channel, run.history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
     return result
 

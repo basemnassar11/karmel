@@ -27,7 +27,6 @@ from karmel.backends.file_removal import ICON_SUFFIXES, FilePlanner
 from karmel.backends.manual import ManualInstallBackend, package_owned
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import FileFacts, FileRemoval, InstalledItem, RemovalMode, Simulation, Source
-from karmel.helper.left_behind_cleanup import file_footprint
 from karmel.helper.ops import TRASH_NOTE, Run, cancelled, finish, run_left_behind, step, trash_user_data
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import LEFT_BEHIND_STEP, Exit, Plan, PlanRejected
@@ -209,8 +208,7 @@ def remove_files(run: Run, tools: Path) -> Exit:
     cache = _refresh_everywhere(gone, home, planner, tools, user, channel, history)
     steps = []
     if LEFT_BEHIND_STEP in plan.steps:
-        footprint = file_footprint(main, (path.stem for path in cleanup))
-        steps.append(run_left_behind(run, footprint))
+        steps.append(run_left_behind(run))
     leftover_trashed, leftover_failed = trash_user_data(user_data, run)
     history.finish("done", space_freed=freed)
     return finish(

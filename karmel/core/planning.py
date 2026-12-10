@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
+from functools import reduce
+from operator import or_
 from pathlib import Path
 
+from karmel.backends.apt import DESKTOP_METAPACKAGES
 from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core import protected
 from karmel.core.classification import is_application
+from karmel.backends.footprint import Footprint, apt_footprint, file_footprint, flatpak_footprint, snap_footprint
 from karmel.backends.left_behind import find_left_behind
 from karmel.core.leftovers import find_leftover_user_data
 from karmel.core.model import (
@@ -17,12 +21,6 @@ from karmel.core.model import (
 from karmel.core.protected import MachineFacts
 from karmel.i18n import _
 
-# ponytail: a hand-picked list of the Ubuntu flavours' desktop metapackages.
-DESKTOP_METAPACKAGES = frozenset({
-    "ubuntu-desktop", "ubuntu-desktop-minimal", "kubuntu-desktop", "xubuntu-desktop",
-    "lubuntu-desktop", "ubuntu-mate-desktop", "ubuntu-budgie-desktop",
-    "ubuntu-cinnamon-desktop", "ubuntu-unity-desktop", "ubuntu-studio-desktop",
-})
 
 
 def plan_removal(
@@ -52,8 +50,8 @@ def plan_removal(
     sim = backend.simulate(item, mode, keep, progress, cancelled)
     warnings: tuple[str, ...] = ()
     if item.source is Source.APT and item.name in DESKTOP_METAPACKAGES:
-        # Keep everything it pulled in: re-plan with every orphan unticked.
-        keep = keep | {i.name for i in sim.orphaned_dependencies}
+        # Keep everything it pulled in, orphan or not: re-plan with all of it unticked.
+        keep = keep | {i.name for i in sim.orphaned_dependencies} | backend.installed_dependencies(item)
         sim = backend.simulate(item, mode, keep, progress, cancelled)
         # Judge each as it was before the plan marked it Explicitly Installed.
         apps = sum(is_application(replace(i, explicitly_installed=False))
@@ -83,18 +81,39 @@ def plan_removal(
         used_by=sim.used_by,
         cleanup_steps=(
             *_cleanup_steps(item, sim, machine),
-            *(left_behind_step(system_root, home) if system_root else ()),
+            *(left_behind_step(system_root, home, _footprint(item, sim, system_root, home)) if system_root else ()),
         ),
     )
 
 
-def left_behind_step(root: Path, home: Path | None) -> tuple[CleanupStep, ...]:
+def left_behind_step(root: Path, home: Path | None, footprint: Footprint | None = None) -> tuple[CleanupStep, ...]:
+    """The Left-behind Entries: those dangling now, and (given the removed item's Footprint) those this
+    Removal will leave dangling. The helper acts on what is listed here and nothing else."""
+    now = set(find_left_behind(root, home))
+
     def entry(e: LeftBehindEntry) -> CleanupEntry:
         detail = f"{e.kind.value}: {e.detail}" if e.detail else e.kind.value
+        if e not in now:
+            detail = _("{entry} (will be left dangling by this Removal)").format(entry=detail)
         return CleanupEntry(str(e.path), 0, detail, left_behind=e)
 
-    return (CleanupStep(CleanupKind.LEFT_BEHIND,
-                        tuple(entry(e) for e in find_left_behind(root, home))),)
+    found = find_left_behind(root, home, footprint) if footprint else tuple(now)
+    return (CleanupStep(CleanupKind.LEFT_BEHIND, tuple(entry(e) for e in found)),)
+
+
+def _footprint(item: InstalledItem, sim: Simulation, root: Path, home: Path | None) -> Footprint:
+    """What the Removal takes off the machine, by Source: the files its entries would point into."""
+    if item.source is Source.APT:
+        return reduce(or_, (apt_footprint(root, i.name, i.launcher_ids)
+                            for i in (item, *sim.orphaned_dependencies, *sim.dependent_items)))
+    if item.source is Source.SNAP:
+        return snap_footprint(item.name, item.launcher_ids)
+    if item.source is Source.FLATPAK and item.flatpak:
+        return flatpak_footprint(item.flatpak.ref.split("/")[1], home or Path("/"))
+    if not sim.files:
+        return Footprint()
+    main = sim.files[0].path
+    return file_footprint(main, (f.path.stem for f in sim.cleanup_files))
 
 
 def _cleanup_steps(

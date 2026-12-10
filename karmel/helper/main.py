@@ -26,7 +26,7 @@ from karmel.core.model import RemovalMode
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.channel import Channel
 from karmel.helper.cleanup import previewed_sets, run_steps
-from karmel.helper.left_behind_cleanup import TEST_SYSTEMCTL_VAR, Commands, apt_footprint
+from karmel.helper.left_behind_cleanup import TEST_SYSTEMCTL_VAR, Commands
 from karmel.helper.ops import TRASH_NOTE, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import ACTIONS, LEFT_BEHIND_STEP, Exit, PlanRejected, parse_plan
 from karmel.helper.snap_removal import remove_snap
@@ -182,7 +182,6 @@ def _remove(run: Run) -> Exit:
     expected = {i.name for i in removing}
     free_before = shutil.disk_usage(system.root).free
     previewed = previewed_sets(sim)
-    footprint = apt_footprint(system.root, name, item.launcher_ids)  # dpkg rewrites the list on removal
     started = False
     history.begin()  # from here on, a record on disk says the system may be changing
     try:
@@ -227,7 +226,7 @@ def _remove(run: Run) -> Exit:
             lambda r: step(channel, history, r.name, r.outcome, r.space_freed, r.reason, r.cleaned),
             lambda done, total: channel.emit("progress", done=done, total=total))
     if LEFT_BEHIND_STEP in plan.steps:
-        steps.append(run_left_behind(run, footprint))
+        steps.append(run_left_behind(run))
     trashed, failed = trash_user_data(user_data, run)
     total = max(freed + sum(r.space_freed for r in steps), 0)
     history.finish("done", space_freed=total)
