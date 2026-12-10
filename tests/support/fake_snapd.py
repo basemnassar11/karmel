@@ -11,8 +11,11 @@ from pathlib import Path
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        route = self.path.split("?")[0]
-        results = self.server.fake.routes
+        route, _, query = self.path.partition("?")
+        fake = self.server.fake
+        results = dict(fake.routes)
+        if "select=all" in query.split("&"):  # every revision, not just the active ones
+            results["/v2/snaps"] = fake.snaps + fake.old_revisions
         if route in results:
             body = {"type": "sync", "status-code": 200, "status": "OK", "result": results[route]}
         else:
@@ -42,6 +45,7 @@ class FakeSnapd:
     def __init__(self, directory: Path):
         self.socket = directory / "snapd.socket"
         self.snaps: list[dict] = []
+        self.old_revisions: list[dict] = []  # disabled revisions, shown by select=all only
         self.established: list[dict] = []
         self.routes: dict = {}
         self._server = None
@@ -67,6 +71,12 @@ class FakeSnapd:
         snap.update(extra)
         self.snaps.append(snap)
 
+    def add_old_revision(self, name, revision, size=1000):
+        """A disabled earlier revision of an added snap (snapd status "installed")."""
+        active = next(s for s in self.snaps if s["name"] == name)
+        self.old_revisions.append(
+            {**active, "revision": revision, "status": "installed", "installed-size": size})
+
     def connect(self, plug_snap, interface, slot_snap="snapd"):
         self.established.append({
             "slot": {"snap": slot_snap, "slot": interface},
@@ -75,6 +85,8 @@ class FakeSnapd:
         })
 
     def start(self):
+        if self._server:  # already serving
+            return self
         self.routes = {"/v2/snaps": self.snaps, "/v2/connections": {"established": self.established}}
         self._server = _Server(str(self.socket), _Handler)
         self._server.fake = self

@@ -39,7 +39,7 @@ def test_the_step_lists_each_entry_with_what_is_missing_and_is_ticked(fs):
 
     step = left_behind(plan(fs))
 
-    assert [(e.name, e.note) for e in step.entries] == [
+    assert [(e.name, e.detail) for e in step.entries] == [
         (str(fs.root / "etc/systemd/system/multi-user.target.wants/gone.service"), "Service link"),
         (str(fs.home / ".config/autostart/mine.desktop"), "Autostart entry"),
         (str(fs.home / ".config/mimeapps.list"), "File association: a/b: gone.desktop"),

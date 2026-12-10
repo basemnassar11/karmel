@@ -115,5 +115,5 @@ def test_a_step_with_nothing_to_remove_is_still_shown_ticked(apt_root):
     p = plan(AptBackend(apt_root.build()), "app")
 
     assert [s.kind for s in p.cleanup_steps] == [
-        CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE]  # no system root given
+        CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE]
     assert all(s.entries == () and s.ticked for s in p.cleanup_steps)

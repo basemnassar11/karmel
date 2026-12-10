@@ -59,20 +59,30 @@ def plan_removal(
         apps = sum(is_application(replace(i, explicitly_installed=False))
                    for i in sim.kept_dependencies)
         warnings = (_metapackage_warning(item.name, apps),)
+    leftovers = find_leftover_user_data(item, inventory, home, mode) if home else ()
+    if item.source is Source.SNAP:
+        # snapd deletes ~/snap/<name> itself whatever is ticked, so it is a warning, not a tick.
+        warnings = (_snap_data_warning(item.name, mode),)
+        leftovers = tuple(e for e in leftovers if e.path != home / "snap" / item.name)
     return Preview(
         item=item,
         mode=mode,
         orphaned_dependencies=sim.orphaned_dependencies,
         kept_dependencies=sim.kept_dependencies,
         dependent_items=sim.dependent_items,
+        in_use_by=sim.in_use_by,
         space_freed=sim.space_freed,
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
         warnings=warnings,
-        leftover_user_data=(
-            find_leftover_user_data(item, inventory, home, mode) if home else ()),
+        files=sim.files,
+        cleanup_files=sim.cleanup_files,
+        refresh_caches=sim.refresh_caches,
+        cannot_remove=sim.cannot_remove,
+        leftover_user_data=leftovers,
+        used_by=sim.used_by,
         cleanup_steps=(
-            *(_cleanup_steps(sim, machine) if item.source is Source.APT else ()),
+            *_cleanup_steps(item, sim, machine),
             *(_left_behind_step(system_root, home) if system_root else ()),
         ),
     )
@@ -80,15 +90,28 @@ def plan_removal(
 
 def _left_behind_step(root: Path, home: Path | None) -> tuple[CleanupStep, ...]:
     def entry(e: LeftBehindEntry) -> CleanupEntry:
-        note = f"{e.kind.value}: {e.detail}" if e.detail else e.kind.value
-        return CleanupEntry(str(e.path), 0, note)
+        detail = f"{e.kind.value}: {e.detail}" if e.detail else e.kind.value
+        return CleanupEntry(str(e.path), 0, detail)
 
     return (CleanupStep(CleanupKind.LEFT_BEHIND,
                         tuple(entry(e) for e in find_left_behind(root, home))),)
 
 
-def _cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
-    """Each APT Cleanup Step, checked against the Protected Item rules on its own."""
+def _cleanup_steps(
+    item: InstalledItem, sim: Simulation, machine: MachineFacts,
+) -> tuple[CleanupStep, ...]:
+    """The item's Source's Cleanup Steps, each checked against the Protected Item rules on its own."""
+    if item.source is Source.SNAP:
+        # Old revisions of other snaps are never an item, so nothing protected can be in them.
+        return (CleanupStep(CleanupKind.OLD_SNAP_REVISIONS, sim.old_revisions),) if sim.old_revisions else ()
+    if item.source is Source.APT:
+        return _apt_cleanup_steps(sim, machine)
+    if item.source is Source.FLATPAK:
+        return _flatpak_cleanup_steps(sim, machine)
+    return _file_cleanup_steps(sim)
+
+
+def _apt_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
     def entries(items):
         return tuple(CleanupEntry(i.name, i.installed_size) for i in items)
 
@@ -101,6 +124,19 @@ def _cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep,
     )
 
 
+def _file_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
+    """AppImage and Manual Install: one step for the launcher, autostart entry and icons."""
+    if not sim.cleanup_files:
+        return ()
+    return (CleanupStep(CleanupKind.LAUNCHERS_AND_ICONS,
+                        tuple(CleanupEntry(str(f.path), f.size) for f in sim.cleanup_files)),)
+
+
+def _flatpak_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
+    entries = tuple(CleanupEntry(i.name, i.installed_size) for i in sim.unused_refs)
+    return (CleanupStep(CleanupKind.UNUSED_RUNTIMES, entries, protected.check(sim.unused_refs, machine)),)
+
+
 def _metapackage_warning(name: str, apps: int) -> str:
     # ponytail: no ngettext until translations start.
     kept = _("1 app") if apps == 1 else _("{n} apps").format(n=apps)
@@ -109,3 +145,15 @@ def _metapackage_warning(name: str, apps: int) -> str:
         "packages they need, marked as installed by you. Future upgrades will no longer "
         "remove or replace them when Ubuntu changes the desktop, so they behave differently."
     ).format(name=name, kept=kept)
+
+
+def _snap_data_warning(name: str, mode: RemovalMode) -> str:
+    """ADR 0003: say plainly that snapd deletes the data, and whether a backup is kept."""
+    if mode is RemovalMode.REMOVE_COMPLETELY:
+        return _(
+            "Removing {name} deletes its data in ~/snap/{name}. No backup is kept."
+        ).format(name=name)
+    return _(
+        "Removing {name} deletes its data in ~/snap/{name}. snapd keeps a backup snapshot "
+        "for 31 days."
+    ).format(name=name)

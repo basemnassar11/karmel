@@ -12,8 +12,8 @@ from karmel.core.model import CleanupKind, InstalledItem, Preview, RemovalMode
 from karmel.i18n import _
 from karmel.machine_facts import read_machine_facts
 from karmel.ui.preview_text import (
-    CLEANUP_HEADING, DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, cleanup_step_text,
-    confirm_text, leftover_text, refusal_lines, space_text,
+    CLEANUP_HEADING, DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, cleanup_entry_text,
+    cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines, space_text,
 )
 from karmel.ui.preview_worker import PreviewWorker
 
@@ -144,6 +144,7 @@ class PreviewDialog(Adw.Dialog):
         unticked = [(i, False) for i in preview.kept_dependencies]
         self._add_group(ORPHANS_HEADING, sorted(ticked + unticked, key=lambda t: t[0].name), tickable=True)
         self._add_group(DEPENDENTS_HEADING, [(i, True) for i in preview.dependent_items], tickable=False)
+        self._add_notes(_("Files"), file_lines(preview))
         self._add_leftover_group(preview)
         self._add_cleanup_group(preview)
         self._space.set_label(space_text(preview))
@@ -190,9 +191,8 @@ class PreviewDialog(Adw.Dialog):
             check.connect("toggled", lambda c, k=step.kind: self._step_ticks.__setitem__(k, c.get_active()))
             row.add_prefix(check)
             for entry in step.entries:
-                row.add_row(Adw.ActionRow(
-                    title=GLib.markup_escape_text(entry.name), title_lines=0,
-                    subtitle=GLib.markup_escape_text(entry.note) or GLib.format_size(entry.size)))
+                name, detail = cleanup_entry_text(entry)
+                row.add_row(Adw.ActionRow(title=GLib.markup_escape_text(name), subtitle=detail))
             group.add(row)
         self._groups.add(group)
         self._shown.append(group)
