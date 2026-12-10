@@ -90,6 +90,7 @@ class FlatpakBackend(SourceBackend):
             permissions=perms,
             end_of_life=ref.get_eol() or ref.get_eol_rebase(),
             flathub_verified=catalogs[key].get(ref.get_name()),
+            from_bundle=gpg_verify is not None and not url,
         )
         return InstalledItem(
             name=ref.get_name(),
