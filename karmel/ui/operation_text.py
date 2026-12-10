@@ -57,6 +57,8 @@ def result_text(outcome: Outcome) -> ResultText:
             _("{reason} Nothing changed. Wait for it to finish, then try again.").format(
                 reason=outcome.message),
             retry=True)
+    if kind is OutcomeKind.BROKEN:
+        return ResultText(_("The package system needs repair"), f"{outcome.message} {outcome.state}".strip())
     if kind is OutcomeKind.REFUSED:
         return ResultText(
             _("Karmel could not remove this"),

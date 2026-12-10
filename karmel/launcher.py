@@ -35,17 +35,20 @@ class OutcomeKind(enum.Enum):
     LOCK_BUSY = "lock busy"  # another program is installing or removing software
     FAILED = "failed"
     INTERRUPTED = "interrupted"  # stopped part way through
+    BROKEN = "broken"  # the package system needs Repair before it can change; nothing was changed
 
 
 # Nothing was changed on the machine.
 _NOTHING_CHANGED = {
     OutcomeKind.DISMISSED, OutcomeKind.NOT_AUTHORIZED, OutcomeKind.UNAVAILABLE,
     OutcomeKind.REFUSED, OutcomeKind.CHANGED, OutcomeKind.CANCELLED, OutcomeKind.LOCK_BUSY,
+    OutcomeKind.BROKEN,
 }
 _BY_STATUS = {
     "done": OutcomeKind.DONE, "refused": OutcomeKind.REFUSED, "changed": OutcomeKind.CHANGED,
     "cancelled": OutcomeKind.CANCELLED, "lock_busy": OutcomeKind.LOCK_BUSY,
     "failed": OutcomeKind.FAILED, "interrupted": OutcomeKind.INTERRUPTED,
+    "broken": OutcomeKind.BROKEN,
 }
 
 

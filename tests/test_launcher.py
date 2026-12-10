@@ -166,3 +166,30 @@ def test_a_busy_lock_is_reported_as_retryable(tmp_path, root):
 
     assert outcome.kind is OutcomeKind.LOCK_BUSY
     assert outcome.nothing_changed
+
+
+def test_an_interrupted_dpkg_is_reported_as_nothing_changed_with_the_state_described(tmp_path, root):
+    plan = preview_plan(root, "app")
+    status = root / "var/lib/dpkg/status"
+    marker = "Package: lib\nStatus: install ok installed"
+    status.write_text(status.read_text().replace(marker, "Package: lib\nStatus: install ok half-configured"))
+
+    outcome = launcher(tmp_path, root, AUTHORISED).run(plan)
+
+    assert outcome.kind is OutcomeKind.BROKEN
+    assert outcome.nothing_changed
+    assert "lib" in outcome.state and "Repair" in outcome.state
+    assert installed(root) == {"app", "lib"}
+
+
+def test_a_removal_interrupted_part_way_reports_the_state_it_left(tmp_path, root):
+    box = Launcher(
+        pkexec=fake_pkexec(tmp_path, AUTHORISED), helper=(sys.executable, "-m", "karmel.helper"),
+        env={"PATH": os.environ["PATH"], "PYTHONPATH": str(REPO), "KARMEL_HELPER_TEST_ROOT": str(root),
+             "KARMEL_HELPER_TEST_DPKG": "dies-mid-package"})
+
+    outcome = box.run(preview_plan(root, "app"))
+
+    assert outcome.kind is OutcomeKind.INTERRUPTED
+    assert not outcome.nothing_changed
+    assert "app" in outcome.state and "Repair" in outcome.state

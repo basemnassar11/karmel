@@ -94,7 +94,8 @@ class FixtureSystem(AptSystem):
     "Remove" leaves the package in the configuration-files state, as dpkg does;
     "Remove completely" deletes it. A file named LOCKED in the root plays a busy lock.
     behaviour injects failures: "does-nothing" (a removal that never took effect) or
-    "stops-part-way" (removes the first package, then dies).
+    "stops-part-way" (removes the first package, then dies), or "dies-mid-package" (dies
+    with the first package half-removed, as dpkg killed in the middle of a package does).
     """
 
     def __init__(self, root: str | Path, behaviour: str = ""):
@@ -115,16 +116,18 @@ class FixtureSystem(AptSystem):
         if self._behaviour == "does-nothing":
             return
         path = self.root / "var/lib/dpkg/status"
-        if self._behaviour == "stops-part-way":
+        if self._behaviour in ("stops-part-way", "dies-mid-package"):
             expected = {name}
         out = []
         for stanza in _stanzas(path):
             if _field(stanza, "Package") not in expected:
                 out.append(stanza)
+            elif self._behaviour == "dies-mid-package":
+                out.append(stanza.replace("install ok installed", "deinstall ok half-installed"))
             elif not purge:
                 out.append(stanza.replace("install ok installed", "deinstall ok config-files"))
         path.write_text("".join(s + "\n\n" for s in out))
-        if self._behaviour == "stops-part-way":
+        if self._behaviour in ("stops-part-way", "dies-mid-package"):
             raise RuntimeError("dpkg was interrupted")
         progress(100, 100)
 
