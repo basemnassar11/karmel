@@ -12,8 +12,8 @@ from karmel.core.model import InstalledItem, Preview, RemovalMode
 from karmel.i18n import _
 from karmel.machine_facts import read_machine_facts
 from karmel.ui.preview_text import (
-    DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, confirm_text, leftover_text,
-    refusal_lines, space_text,
+    CLEANUP_HEADING, DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, cleanup_step_text,
+    confirm_text, leftover_text, refusal_lines, space_text,
 )
 from karmel.ui.preview_worker import PreviewWorker
 
@@ -143,6 +143,7 @@ class PreviewDialog(Adw.Dialog):
         unticked = [(i, False) for i in preview.kept_dependencies]
         self._add_group(ORPHANS_HEADING, sorted(ticked + unticked, key=lambda t: t[0].name), tickable=True)
         self._add_group(DEPENDENTS_HEADING, [(i, True) for i in preview.dependent_items], tickable=False)
+        self._add_cleanup_group(preview)
         self._add_leftover_group(preview)
         self._space.set_label(space_text(preview))
         confirm = confirm_text(preview)
@@ -150,6 +151,25 @@ class PreviewDialog(Adw.Dialog):
         self._confirm.set_sensitive(confirm.sensitive)
         self._reason.set_label(confirm.reason)
         self._stack.set_visible_child_name("result")
+
+    def _add_cleanup_group(self, preview: Preview) -> None:
+        """Each Cleanup Step is one checkbox, ticked by default.
+
+        Ticking changes nothing yet: running Cleanup Steps arrives in a later version.
+        """
+        if not preview.cleanup_steps:
+            return
+        group = Adw.PreferencesGroup(title=CLEANUP_HEADING)
+        for step in preview.cleanup_steps:
+            title, subtitle = cleanup_step_text(step)
+            row = Adw.ActionRow(title=GLib.markup_escape_text(title),
+                                subtitle=GLib.markup_escape_text(subtitle), subtitle_lines=0)
+            check = Gtk.CheckButton(active=step.ticked, valign=Gtk.Align.CENTER)
+            row.add_prefix(check)
+            row.set_activatable_widget(check)
+            group.add(row)
+        self._groups.add(group)
+        self._shown.append(group)
 
     def _add_leftover_group(self, preview: Preview) -> None:
         """Leftover User Data: always listed, ticked by default only under Remove completely.

@@ -180,6 +180,19 @@ class RemovalMode(enum.Enum):
 
 
 @dataclass(frozen=True)
+class CleanupStep:
+    """One kind of tidying offered with a Removal, with its own checkbox in the Preview.
+
+    items: what the step would remove; space_freed: bytes it frees.
+    """
+
+    name: str
+    items: tuple[InstalledItem, ...]
+    space_freed: int = 0
+    ticked: bool = True  # ticked by default
+
+
+@dataclass(frozen=True)
 class Simulation:
     """What a Source's own resolver says a Removal would do. Nothing was changed.
 
@@ -189,12 +202,17 @@ class Simulation:
     kept_dependencies: orphans the caller asked to keep; they stay, marked
         Explicitly Installed.
     dependent_items: other Installed Items that would be removed because they need the item.
+    in_use_by: Installed Items that still use the item (a Flatpak runtime an app runs on):
+        any one refuses the Removal.
+    cleanup_steps: the Cleanup Steps this Source offers once the item is gone.
     """
 
     orphaned_dependencies: tuple[InstalledItem, ...] = ()
     kept_dependencies: tuple[InstalledItem, ...] = ()
     dependent_items: tuple[InstalledItem, ...] = ()
     space_freed: int = 0  # bytes
+    in_use_by: tuple[InstalledItem, ...] = ()
+    cleanup_steps: tuple[CleanupStep, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -219,6 +237,8 @@ class Preview:
     """The simulated result of a Removal, shown before anything changes.
 
     protected_hits: Protected Items the Removal would take; any hit refuses it.
+    in_use_by: Installed Items that still use the item; any one refuses it too.
+    cleanup_steps: Cleanup Steps that follow the Removal, each its own checkbox.
     warnings: plain-language cautions the user reads before confirming.
     """
 
@@ -231,10 +251,12 @@ class Preview:
     protected_hits: tuple[ProtectedHit, ...] = ()
     warnings: tuple[str, ...] = ()
     leftover_user_data: tuple[LeftoverEntry, ...] = ()
+    in_use_by: tuple[InstalledItem, ...] = ()
+    cleanup_steps: tuple[CleanupStep, ...] = ()
 
     @property
     def refused(self) -> bool:
-        return bool(self.protected_hits)
+        return bool(self.protected_hits or self.in_use_by)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:

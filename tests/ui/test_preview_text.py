@@ -2,9 +2,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from karmel.core.model import (
-    InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
+    CleanupStep, InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
 )
-from karmel.ui.preview_text import confirm_text, leftover_text, refusal_lines, space_text
+from karmel.ui.preview_text import (
+    cleanup_step_text, confirm_text, leftover_text, refusal_lines, space_text,
+)
 
 
 def item(name):
@@ -57,3 +59,18 @@ def test_leftover_user_data_row_shows_the_full_path_and_size():
     entry = LeftoverEntry(Path("/home/me/.config/app"), 2048, ticked=False)
 
     assert leftover_text(entry) == ("/home/me/.config/app", "2.0\u00a0kB")
+
+
+def test_a_runtime_still_in_use_is_refused_naming_the_apps_that_use_it():
+    runtime = replace(preview(), item=item("org.example.Platform"), in_use_by=(item("a.One"), item("a.Two")))
+
+    assert confirm_text(runtime).sensitive is False
+    assert refusal_lines(runtime) == [
+        "org.example.Platform is still used by a.One, a.Two. Remove those first."]
+
+
+def test_a_cleanup_step_row_names_the_step_and_what_it_frees():
+    step = CleanupStep("Remove unused runtimes", (item("rt.A"), item("rt.B")), 2048)
+
+    assert cleanup_step_text(step) == (
+        "Remove unused runtimes", "rt.A, rt.B (2.0\u00a0kB)")

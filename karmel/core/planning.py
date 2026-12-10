@@ -59,6 +59,8 @@ def plan_removal(
         orphaned_dependencies=sim.orphaned_dependencies,
         kept_dependencies=sim.kept_dependencies,
         dependent_items=sim.dependent_items,
+        in_use_by=sim.in_use_by,
+        cleanup_steps=sim.cleanup_steps,
         space_freed=sim.space_freed,
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),

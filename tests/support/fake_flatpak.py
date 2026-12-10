@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import configparser
 from types import SimpleNamespace
 
 from gi.repository import GLib
@@ -69,5 +70,39 @@ class FakeInstallation:
             raise GLib.Error(f"Remote '{name}' not found")
         return self._remotes[name]
 
+    def list_unused_refs_with_options(self, arch, metadata_injection, options, cancellable=None):
+        """Runtimes and extensions no remaining app (or used ref) needs, like libflatpak's check.
+
+        options may carry "exclude-refs": act as if those refs were not installed.
+        """
+        excluded = set()
+        if options is not None and (v := options.lookup_value("exclude-refs", None)):
+            excluded = set(v.unpack())
+        left = [r for r in self._refs if r.format_ref() not in excluded]
+        used = set()
+        for r in left:
+            if r.get_kind().value_nick == "app":
+                used |= _needs(r)
+        for r in left:  # extensions of a used ref are used
+            if r.format_ref() in used:
+                continue
+            if _needs(r) & used:
+                used.add(r.format_ref())
+        return [r for r in left if r.get_kind().value_nick != "app" and r.format_ref() not in used]
+
+    def list_unused_refs(self, arch=None, cancellable=None):
+        return self.list_unused_refs_with_options(arch, None, None, cancellable)
+
     def get_path(self):
         return SimpleNamespace(get_path=lambda: str(self._path) if self._path else None)
+
+
+def _needs(ref) -> set[str]:
+    """The refs a fake ref's metadata names: runtime, sdk, extended ref."""
+    meta = configparser.ConfigParser(interpolation=None)
+    meta.read_string(ref._metadata)
+    found = {f"runtime/{meta['Application'][k]}" for k in ("runtime", "sdk")
+             if meta.has_option("Application", k)}
+    if meta.has_option("ExtensionOf", "ref"):
+        found.add(meta["ExtensionOf"]["ref"])
+    return found
