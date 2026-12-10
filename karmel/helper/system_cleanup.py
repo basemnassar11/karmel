@@ -26,7 +26,7 @@ from karmel.helper.left_behind_cleanup import Footprint
 from karmel.helper.ops import CHANGED, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import APT_STEPS, LEFT_BEHIND_STEP, SNAP_STEPS, Exit, StepResult
-from karmel.helper.snap_removal import old_revisions_step, snap_socket
+from karmel.helper.snap_removal import old_revisions_step, only_disabled, snap_socket
 from karmel.helper.snapd_client import SnapdClient
 
 
@@ -54,7 +54,7 @@ def system_cleanup(run: Run) -> Exit:
     except Exception as error:  # the child could not drop, crashed or died: nothing was changed
         return finish(channel, Exit.FAILED, "failed",
                        f"Karmel could not check this safely: {error}. Nothing was changed.")
-    if cleanup_fingerprint(sim, user_refs) != plan.fingerprint:
+    if cleanup_fingerprint(sim, user_refs) != plan.fingerprint or not only_disabled(plan.old_revisions, sim.old_revisions):
         return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
     if channel.cancel_requested():
         return cancelled(channel, history)

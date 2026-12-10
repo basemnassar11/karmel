@@ -71,9 +71,7 @@ def remove_snap(run: Run) -> Exit:
     if sim.used_by:
         raise PlanRejected(
             f"{name} provides content that {', '.join(sim.used_by)} use. They would stop working.")
-    # Only revisions snapd reports as disabled right now can go; an active one never can.
-    disabled = {(e.name, e.revision) for e in sim.old_revisions}
-    if fingerprint(item, plan.mode, sim) != plan.fingerprint or not set(plan.old_revisions) <= disabled:
+    if fingerprint(item, plan.mode, sim) != plan.fingerprint or not only_disabled(plan.old_revisions, sim.old_revisions):
         return finish(channel, Exit.NOTHING_CHANGED, "changed",
                        "The system changed since the Preview. Nothing was changed.")
     if channel.cancel_requested():
@@ -134,6 +132,12 @@ def _remove_old_revisions(plan: Plan, channel: Channel, history: HistoryWriter,
     channel.emit("step", name=STEP_OLD_REVISIONS, outcome=result.outcome, space_freed=result.space_freed,
                  reason=result.reason)
     return result.reason.split("; ") if result.reason else []
+
+
+def only_disabled(wanted: tuple[tuple[str, str], ...], disabled) -> bool:
+    """Whether every revision the plan names is one snapd reports as disabled right now (read fresh by
+    the caller). An active revision never can go. Shared by a Removal and "Clean up system"."""
+    return set(wanted) <= {(e.name, e.revision) for e in disabled}
 
 
 def old_revisions_step(old_revisions: tuple[tuple[str, str], ...], snapd: SnapdClient, root: Path) -> StepResult:
