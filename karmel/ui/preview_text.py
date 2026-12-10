@@ -1,0 +1,32 @@
+"""The text of the Removal Preview, kept free of widgets so it can be tested."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from gi.repository import GLib
+
+from karmel.core.model import Preview
+from karmel.i18n import _
+
+ORPHANS_HEADING = _("Removed along with it")
+DEPENDENTS_HEADING = _("These apps will also be removed")
+
+
+@dataclass(frozen=True)
+class ConfirmText:
+    label: str
+    sensitive: bool
+    reason: str
+
+
+def confirm_text(preview: Preview) -> ConfirmText:
+    """The confirm button names the total. Disabled until Removal itself exists."""
+    n = preview.total_count
+    # ponytail: two strings instead of ngettext; add ngettext when translations start.
+    label = _("Remove 1 item") if n == 1 else _("Remove {n} items").format(n=n)
+    return ConfirmText(label, sensitive=False, reason=_("Removal arrives in a later version"))
+
+
+def space_text(preview: Preview) -> str:
+    return _("About {size} will be freed").format(size=GLib.format_size(preview.space_freed))

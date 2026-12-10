@@ -5,7 +5,7 @@ from __future__ import annotations
 import abc
 from collections.abc import Callable
 
-from karmel.core.model import InstalledItem, Source
+from karmel.core.model import InstalledItem, RemovalMode, Simulation, Source
 
 # progress(done, total) reports scan progress; cancelled() says whether to stop.
 ProgressFn = Callable[[int, int], None]
@@ -14,6 +14,10 @@ CancelledFn = Callable[[], bool]
 
 class ScanCancelled(Exception):
     """Raised by list_items when the caller's cancelled() returned True."""
+
+
+class SimulationCancelled(Exception):
+    """Raised by simulate when the caller's cancelled() returned True."""
 
 
 class SourceBackend(abc.ABC):
@@ -33,8 +37,19 @@ class SourceBackend(abc.ABC):
         """List the Installed Items; raise ScanCancelled if cancelled() turns true."""
 
     @abc.abstractmethod
-    def simulate(self, item: InstalledItem):
-        """Simulate removing item without changing anything."""
+    def simulate(
+        self,
+        item: InstalledItem,
+        mode: RemovalMode,
+        keep: frozenset[str] = frozenset(),
+        progress: ProgressFn | None = None,
+        cancelled: CancelledFn | None = None,
+    ) -> Simulation:
+        """Simulate removing item in the given mode without changing anything.
+
+        keep names Orphaned Dependencies to keep (unticked in the Preview).
+        Raise SimulationCancelled if cancelled() turns true.
+        """
 
     @abc.abstractmethod
     def execute(self, item: InstalledItem):

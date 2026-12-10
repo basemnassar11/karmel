@@ -9,8 +9,10 @@ from pathlib import Path
 import apt
 import apt_pkg
 
-from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
-from karmel.core.model import AptRepo, InstalledItem, Source
+from karmel.backends.base import (
+    CancelledFn, ProgressFn, ScanCancelled, SimulationCancelled, SourceBackend,
+)
+from karmel.core.model import AptRepo, InstalledItem, RemovalMode, Simulation, Source
 
 
 class AptBackend(SourceBackend):
@@ -98,8 +100,76 @@ class AptBackend(SourceBackend):
                     return desktop
         return None
 
-    def simulate(self, item: InstalledItem):
-        raise NotImplementedError("APT simulation arrives with the Preview ticket")
+    def simulate(
+        self,
+        item: InstalledItem,
+        mode: RemovalMode,
+        keep: frozenset[str] = frozenset(),
+        progress: ProgressFn | None = None,
+        cancelled: CancelledFn | None = None,
+    ) -> Simulation:
+        """Run apt's own resolver in memory: nothing on disk changes.
+
+        ponytail: opens a fresh Cache per call (about half a second on a real
+        system) so every re-plan starts clean; keep one open if that gets slow.
+        An apt_pkg.Error (for example an Essential package in the way) propagates.
+        """
+        steps = 4
+
+        def step(n: int) -> None:
+            if cancelled and cancelled():
+                raise SimulationCancelled
+            if progress:
+                progress(n, steps)
+
+        purge = mode is RemovalMode.REMOVE_COMPLETELY
+        rootdir = None if str(self._root) == "/" else str(self._root)
+        cache = apt.Cache(rootdir=rootdir, memonly=True)
+        initial = self._initial_packages()
+        step(1)
+        unused_before = {p.name for p in cache if p.is_installed and p.is_auto_removable}
+        step(2)
+
+        candidates = self._removal_set(cache, item.name, purge, unused_before)
+        orphan_names = {p.name for p in candidates[1]}
+        cache.clear()
+        step(3)
+        kept = {n for n in keep if n in orphan_names}
+        for name in kept:
+            cache[name].mark_auto(False)
+        dependents, orphans = self._removal_set(cache, item.name, purge, unused_before)
+        freed = -cache.required_space
+        step(4)
+
+        def items(pkgs):
+            return tuple(self._item(p, initial) for p in sorted(pkgs, key=lambda p: p.name))
+
+        return Simulation(
+            orphaned_dependencies=items(orphans),
+            kept_dependencies=items(cache[n] for n in kept),
+            dependent_items=items(dependents),
+            space_freed=freed,
+        )
+
+    @staticmethod
+    def _removal_set(cache, name, purge, unused_before):
+        """Mark name for removal; return (dependents dragged along, orphans)."""
+        with cache.actiongroup():
+            cache[name].mark_delete(auto_fix=True, purge=purge)
+        dependents = [p for p in cache.get_changes() if p.marked_delete and p.name != name]
+        orphans = []
+        while True:  # mark_delete does not cascade autoremove, so do it until nothing new
+            fresh = [
+                p for p in cache
+                if p.is_installed and p.is_auto_removable and not p.marked_delete
+                and p.name not in unused_before
+            ]
+            if not fresh:
+                return dependents, orphans
+            with cache.actiongroup():
+                for p in fresh:
+                    p.mark_delete(auto_fix=False, purge=purge)
+            orphans += fresh
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("APT execution arrives with the Removal ticket")
