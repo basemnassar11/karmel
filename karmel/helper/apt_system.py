@@ -9,6 +9,7 @@ code for both: AptBackend on the system's root.
 from __future__ import annotations
 
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -94,8 +95,9 @@ class FixtureSystem(AptSystem):
     "Remove" leaves the package in the configuration-files state, as dpkg does;
     "Remove completely" deletes it. A file named LOCKED in the root plays a busy lock.
     behaviour injects failures: "does-nothing" (a removal that never took effect) or
-    "stops-part-way" (removes the first package, then dies), or "dies-mid-package" (dies
-    with the first package half-removed, as dpkg killed in the middle of a package does).
+    "stops-part-way" (removes the first package, then dies), "dies-mid-package" (dies
+    with the first package half-removed, as dpkg killed in the middle of a package does)
+    or "hangs" (never finishes).
     """
 
     def __init__(self, root: str | Path, behaviour: str = ""):
@@ -115,6 +117,8 @@ class FixtureSystem(AptSystem):
                progress: Callable[[int, int], None]) -> None:
         if self._behaviour == "does-nothing":
             return
+        if self._behaviour == "hangs":  # for killing the helper mid-removal
+            time.sleep(60)
         path = self.root / "var/lib/dpkg/status"
         if self._behaviour in ("stops-part-way", "dies-mid-package"):
             expected = {name}

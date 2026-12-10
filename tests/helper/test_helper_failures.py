@@ -19,7 +19,9 @@ def root(apt_root):
 
 
 def state(root):
-    return {p.name: p.read_bytes() for p in (root / "var/lib").rglob("*") if p.is_file()}
+    """The packages' files; the History legitimately records a refusal, so it is left out."""
+    return {p.name: p.read_bytes() for p in (root / "var/lib").rglob("*")
+            if p.is_file() and p.name != "history.jsonl"}
 
 
 def break_dependencies(root):

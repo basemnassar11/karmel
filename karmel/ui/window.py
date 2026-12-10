@@ -15,6 +15,7 @@ from karmel.i18n import _
 from karmel.ui.checksum_worker import ChecksumWorker
 from karmel.ui.details_text import details, sort_label
 from karmel.ui.row_text import TRUST_NOTE, describe, unavailable_notice
+from karmel.ui.history_dialog import HistoryDialog
 from karmel.ui.preview_dialog import PreviewDialog
 from karmel.ui.scan_worker import ScanWorker
 
@@ -43,6 +44,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._show_system.connect("toggled", lambda _b: self._refresh())
         header = Adw.HeaderBar()
         header.pack_end(self._show_system)
+        history = Gtk.Button(label=_("History"))
+        history.connect("clicked", lambda _b: HistoryDialog().present(self))
+        header.pack_start(history)
 
         self._stack = Gtk.Stack()
         self._stack.add_named(self._build_scanning_page(), "scanning")
