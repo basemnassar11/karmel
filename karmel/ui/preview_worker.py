@@ -30,6 +30,7 @@ class PreviewWorker:
         *,
         inventory: Sequence[InstalledItem] = (),
         home: Path | None = None,
+        system_root: Path | None = None,
         on_progress: Callable[[int, int], None],
         on_done: Callable[[Preview], None],
         on_cancelled: Callable[[], None],
@@ -37,7 +38,7 @@ class PreviewWorker:
     ):
         self._args = (backend, item, mode, keep)
         self._machine = machine
-        self._leftovers = {"inventory": inventory, "home": home}
+        self._leftovers = {"inventory": inventory, "home": home, "system_root": system_root}
         self._on_progress = on_progress
         self._on_done = on_done
         self._on_cancelled = on_cancelled

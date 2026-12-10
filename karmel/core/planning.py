@@ -9,9 +9,10 @@ from pathlib import Path
 from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core import protected
 from karmel.core.classification import is_application
+from karmel.backends.left_behind import find_left_behind
 from karmel.core.leftovers import find_leftover_user_data
 from karmel.core.model import (
-    CleanupEntry, CleanupKind, CleanupStep, InstalledItem, Preview, RemovalMode, Simulation, Source,
+    CleanupEntry, CleanupKind, CleanupStep, InstalledItem, LeftBehindEntry, Preview, RemovalMode, Simulation, Source,
 )
 from karmel.core.protected import MachineFacts
 from karmel.i18n import _
@@ -35,6 +36,7 @@ def plan_removal(
     machine: MachineFacts,
     inventory: Iterable[InstalledItem] = (),
     home: Path | None = None,
+    system_root: Path | None = None,
 ) -> Preview:
     """Simulate removing item; `keep` names the Orphaned Dependencies the user unticked.
 
@@ -43,6 +45,8 @@ def plan_removal(
     Changes nothing. Re-plan with a new `keep` on every tick change.
     With a home folder, the Preview also offers the item's Leftover User Data (read-only);
     `inventory` is every Installed Item, so a folder two items claim is not offered.
+    With a system root ("/" on a real machine), every Source also gets the Left-behind
+    Entries Cleanup Step: all that are dangling now, in system locations and under home.
     Raises SimulationCancelled when cancelled() turns true.
     """
     sim = backend.simulate(item, mode, keep, progress, cancelled)
@@ -67,8 +71,20 @@ def plan_removal(
         warnings=warnings,
         leftover_user_data=(
             find_leftover_user_data(item, inventory, home, mode) if home else ()),
-        cleanup_steps=_cleanup_steps(sim, machine) if item.source is Source.APT else (),
+        cleanup_steps=(
+            *(_cleanup_steps(sim, machine) if item.source is Source.APT else ()),
+            *(_left_behind_step(system_root, home) if system_root else ()),
+        ),
     )
+
+
+def _left_behind_step(root: Path, home: Path | None) -> tuple[CleanupStep, ...]:
+    def entry(e: LeftBehindEntry) -> CleanupEntry:
+        note = f"{e.kind.value}: {e.detail}" if e.detail else e.kind.value
+        return CleanupEntry(str(e.path), 0, note)
+
+    return (CleanupStep(CleanupKind.LEFT_BEHIND,
+                        tuple(entry(e) for e in find_left_behind(root, home))),)
 
 
 def _cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:

@@ -71,3 +71,11 @@ def test_a_skipped_cleanup_step_gives_the_reason():
 
     assert cleanup_step_text(step) == (
         "Remove unused packages", "Skipped. sudo: It lets administrators run commands.")
+
+
+def test_left_behind_step_row_counts_entries_without_a_size():
+    one = CleanupStep(CleanupKind.LEFT_BEHIND, (CleanupEntry("/etc/x", 0, "Service link"),))
+    two = CleanupStep(CleanupKind.LEFT_BEHIND, one.entries * 2)
+
+    assert cleanup_step_text(one) == ("Remove left-behind entries", "1 item")
+    assert cleanup_step_text(two) == ("Remove left-behind entries", "2 items")

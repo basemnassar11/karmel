@@ -18,6 +18,7 @@ _STEP_TITLES = {
     CleanupKind.UNUSED_PACKAGES: _("Remove unused packages"),
     CleanupKind.LEFTOVER_CONFIG: _("Remove leftover configuration"),
     CleanupKind.PACKAGE_CACHE: _("Clear the package cache"),
+    CleanupKind.LEFT_BEHIND: _("Remove left-behind entries"),
 }
 
 
@@ -64,4 +65,6 @@ def cleanup_step_text(step: CleanupStep) -> tuple[str, str]:
         return title, _("Nothing to remove")
     # ponytail: no ngettext until translations start.
     count = _("1 item") if len(step.entries) == 1 else _("{n} items").format(n=len(step.entries))
+    if step.kind is CleanupKind.LEFT_BEHIND:
+        return title, count  # the entries are links and entries, with no size worth showing
     return title, _("{count}, {size}").format(count=count, size=GLib.format_size(step.size))

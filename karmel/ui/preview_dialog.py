@@ -103,7 +103,7 @@ class PreviewDialog(Adw.Dialog):
         self._stack.set_visible_child_name("working")
         worker = PreviewWorker(
             self._backend, self._item, self._mode, frozenset(self._keep), self._machine,
-            inventory=self._inventory, home=Path.home(),
+            inventory=self._inventory, home=Path.home(), system_root=Path("/"),
             on_progress=lambda d, t: self._current(worker) and self._progress.set_fraction(d / t),
             on_done=lambda p: self._current(worker) and self._show(p),
             on_cancelled=lambda: None,
@@ -190,8 +190,9 @@ class PreviewDialog(Adw.Dialog):
             check.connect("toggled", lambda c, k=step.kind: self._step_ticks.__setitem__(k, c.get_active()))
             row.add_prefix(check)
             for entry in step.entries:
-                row.add_row(Adw.ActionRow(title=GLib.markup_escape_text(entry.name),
-                                          subtitle=GLib.format_size(entry.size)))
+                row.add_row(Adw.ActionRow(
+                    title=GLib.markup_escape_text(entry.name), title_lines=0,
+                    subtitle=GLib.markup_escape_text(entry.note) or GLib.format_size(entry.size)))
             group.add(row)
         self._groups.add(group)
         self._shown.append(group)
