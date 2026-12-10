@@ -8,11 +8,10 @@ No GUI, no root, no I/O beyond the backend.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from karmel.core.fingerprint import digest
 from karmel.history import HistoryEntry
 from karmel.i18n import _
 
@@ -129,4 +128,4 @@ def reinstall_fingerprint(item: str, source: str, offer: Offer | None) -> str:
             "build": offer.build, "where": offer.where,
             "dependencies": sorted(offer.dependencies), "snapshot": offer.snapshot,
         }
-    return hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+    return digest(facts)

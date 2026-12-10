@@ -34,7 +34,28 @@ def fingerprint(item: InstalledItem, mode: RemovalMode, result) -> str:
         facts["files"] = files
     if unused := _unused_refs(result):  # Flatpak only; left out when none, so other Sources' hashes stay
         facts["unused_refs"] = unused
+    # Each APT Cleanup Step's candidates: a step that would take something else is another Operation.
+    for kind in APT_STEP_KINDS:
+        if names := _step_names(result, kind):
+            facts[kind.name.lower()] = names
+    return digest(facts)
+
+
+def digest(facts: dict) -> str:
+    """The one way every fingerprint (Removal, Repair, Reinstall, Clean up system) is hashed."""
     return hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+
+
+APT_STEP_KINDS = (CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE)
+_SIMULATION_FIELD = {CleanupKind.UNUSED_PACKAGES: "unused_packages", CleanupKind.LEFTOVER_CONFIG: "leftover_config",
+                     CleanupKind.PACKAGE_CACHE: "cached_files"}
+
+
+def _step_names(result, kind: CleanupKind) -> list[str]:
+    """What a Cleanup Step would take, from a Simulation or from a Preview's step."""
+    if hasattr(result, "cleanup_steps"):
+        return sorted(e.name for step in result.cleanup_steps if step.kind is kind for e in step.entries)
+    return sorted(i.name for i in getattr(result, _SIMULATION_FIELD[kind]))
 
 
 def _unused_refs(result) -> list[str]:

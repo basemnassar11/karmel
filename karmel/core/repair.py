@@ -7,11 +7,10 @@ resolver does the simulating (backends/apt_repair.py); this decides whether it m
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 
 from karmel.core import protected
+from karmel.core.fingerprint import digest
 from karmel.core.model import InstalledItem, ProtectedHit
 from karmel.core.protected import MachineFacts
 
@@ -59,4 +58,4 @@ def repair_fingerprint(sim: RepairSimulation) -> str:
         "removals": sorted([i.name, i.version] for i in sim.removals),
         "unresolved": sim.unresolved,
     }
-    return hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+    return digest(facts)

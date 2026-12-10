@@ -7,13 +7,12 @@ the same ticks, the same plan and approval.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from karmel.core.fingerprint import digest
 from karmel.core.model import CleanupStep, Simulation
 from karmel.core.planning import apt_cleanup_steps, flatpak_cleanup_steps, left_behind_step, snap_cleanup_steps
 from karmel.core.protected import MachineFacts
@@ -78,4 +77,4 @@ def cleanup_fingerprint(sim: Simulation, user_flatpak_refs: Iterable[str] = ()) 
         "flatpak": sorted([i.flatpak.per_user, i.flatpak.ref] for i in sim.unused_refs)
         + sorted([True, ref] for ref in user_flatpak_refs),
     }
-    return hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+    return digest(facts)

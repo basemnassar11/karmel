@@ -25,7 +25,7 @@ from karmel.core.fingerprint import fingerprint
 from karmel.core.model import RemovalMode
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.channel import Channel
-from karmel.helper.cleanup import leftover_config_names, run_steps
+from karmel.helper.cleanup import previewed_sets, run_steps
 from karmel.helper.left_behind_cleanup import TEST_SYSTEMCTL_VAR, Commands, apt_footprint
 from karmel.helper.ops import TRASH_NOTE, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import ACTIONS, LEFT_BEHIND_STEP, Exit, PlanRejected, parse_plan
@@ -181,7 +181,7 @@ def _remove(run: Run) -> Exit:
     channel.emit("phase", phase="changing", cancellable=False)
     expected = {i.name for i in removing}
     free_before = shutil.disk_usage(system.root).free
-    rc_before = leftover_config_names(backend) if "leftover_config" in plan.steps else frozenset()
+    previewed = previewed_sets(sim)
     footprint = apt_footprint(system.root, name, item.launcher_ids)  # dpkg rewrites the list on removal
     started = False
     history.begin()  # from here on, a record on disk says the system may be changing
@@ -223,7 +223,7 @@ def _remove(run: Run) -> Exit:
     if plan.steps:
         channel.emit("phase", phase="cleaning", cancellable=False)
         steps = run_steps(
-            plan.steps, system, backend, machine_facts(run), rc_before,
+            plan.steps, system, backend, machine_facts(run), previewed,
             lambda r: step(channel, history, r.name, r.outcome, r.space_freed, r.reason, r.cleaned),
             lambda done, total: channel.emit("progress", done=done, total=total))
     if LEFT_BEHIND_STEP in plan.steps:

@@ -20,7 +20,7 @@ from karmel.backends.snap import SnapBackend
 from karmel.core.protected import MachineFacts
 from karmel.core.system_cleanup import cleanup_fingerprint, simulate_cleanup
 from karmel.helper.apt_system import LockBusy
-from karmel.helper.cleanup import leftover_config_names, run_steps
+from karmel.helper.cleanup import previewed_sets, run_steps
 from karmel.helper.flatpak_remove import SYSTEM_INSTALLATION, UNUSED_STEP, _child_env, _libflatpak, _unused_runtimes
 from karmel.helper.left_behind_cleanup import Footprint
 from karmel.helper.ops import CHANGED, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step
@@ -61,7 +61,6 @@ def system_cleanup(run: Run) -> Exit:
 
     # From here the system changes; cancel is refused until each step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
-    rc_before = leftover_config_names(apt)  # nothing is removed first, so all of them count
     history.begin()
     results: list[StepResult] = []
 
@@ -69,7 +68,7 @@ def system_cleanup(run: Run) -> Exit:
         step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
         results.append(result)
 
-    run_steps(plan.steps, system, apt, machine, rc_before, record,
+    run_steps(plan.steps, system, apt, machine, previewed_sets(sim), record,
               lambda done, total: channel.emit("progress", done=done, total=total))
     if SNAP_STEPS[0] in plan.steps:
         snapd = SnapdClient(snap_socket(test_root, environ), 0.01 if test_root else 0.5)
