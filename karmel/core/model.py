@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 
@@ -43,6 +43,44 @@ class AptRepo:
     component: str  # e.g. "main", "universe"
     site: str  # host name, e.g. "ppa.launchpadcontent.net"
     signed: bool  # apt verified the repository's signature
+
+
+class FlatpakKind(enum.Enum):
+    APP = "app"
+    RUNTIME = "runtime"
+    EXTENSION = "extension"  # a runtime that declares ExtensionOf
+
+
+@dataclass(frozen=True)
+class FlatpakPermissions:
+    """The sandbox permissions from a Flatpak's own metadata (overrides not applied)."""
+
+    shared: tuple[str, ...] = ()
+    sockets: tuple[str, ...] = ()
+    devices: tuple[str, ...] = ()
+    filesystems: tuple[str, ...] = ()
+    features: tuple[str, ...] = ()
+    session_bus: tuple[tuple[str, str], ...] = ()  # (bus name, policy)
+    system_bus: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class FlatpakFacts:
+    """What libflatpak reports about one Flatpak; later Trust rules read these."""
+
+    ref: str  # e.g. app/org.gnome.Calculator/x86_64/stable
+    kind: FlatpakKind
+    per_user: bool  # user installation, as opposed to the system one
+    origin: str  # remote name the ref came from
+    origin_url: str | None = None
+    remote_gpg_verify: bool | None = None  # None: the remote is gone, so unknown
+    permissions: FlatpakPermissions = field(default_factory=FlatpakPermissions)
+    end_of_life: str | None = None  # reason (or the ref that replaces it)
+    flathub_verified: bool | None = None  # None: local metadata cannot tell
+
+    @property
+    def installation_label(self) -> str:
+        return "user" if self.per_user else "system"
 
 
 @dataclass(frozen=True)
@@ -94,6 +132,7 @@ class InstalledItem:
     snap: SnapFacts | None = None  # set for Snap items only
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
     file_facts: FileFacts | None = None  # AppImage and Manual Install only
+    flatpak: FlatpakFacts | None = None  # set for Flatpak items only
 
 
 class RemovalMode(enum.Enum):
