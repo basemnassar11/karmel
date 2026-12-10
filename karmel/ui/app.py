@@ -8,7 +8,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib  # noqa: E402
+from gi.repository import Adw, Gio, GLib  # noqa: E402
 
 from karmel.backends.appimage import AppImageBackend  # noqa: E402
 from karmel.backends.apt import AptBackend  # noqa: E402
@@ -24,7 +24,9 @@ APP_ID = "io.github.basemnassar11.Karmel"
 
 class KarmelApp(Adw.Application):
     def __init__(self, smoke_test: bool = False):
-        super().__init__(application_id=APP_ID)
+        # Smoke runs must not fight over the app ID on a shared session bus.
+        flags = Gio.ApplicationFlags.NON_UNIQUE if smoke_test else Gio.ApplicationFlags.DEFAULT_FLAGS
+        super().__init__(application_id=APP_ID, flags=flags)
         self._smoke_test = smoke_test
         GLib.set_application_name(_("Karmel"))
 
