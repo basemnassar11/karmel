@@ -88,12 +88,20 @@ class AptBackend(SourceBackend):
                 w for d in desktops if (w := (read_entry(d) or {}).get("StartupWMClass"))),
             installed_date=_mtime(listing),
             privileges=shipped_by_package(self._root, _listed_files(listing)),
-            apt_repos=tuple(
-                AptRepo(o.origin, o.archive, o.component, o.site, o.trusted)
-                for o in pkg.installed.origins
-                if o.archive != "now"  # dpkg's own record of the install, not a repository
-            ),
+            apt_repos=self._repos(pkg),
         )
+
+    @staticmethod
+    def _repos(pkg: apt.Package) -> tuple[AptRepo, ...]:
+        """The repositories offering the installed version. When none lists it any more but one offers the
+        package at another version (a pending upgrade), that origin's provenance; with none at all
+        (a local deb, a removed repository) there is no origin."""
+        def of(versions) -> tuple[AptRepo, ...]:
+            return tuple(dict.fromkeys(  # dpkg's own record ("now") is not a repository
+                AptRepo(o.origin, o.archive, o.component, o.site, o.trusted)
+                for v in versions for o in v.origins if o.archive != "now"))
+
+        return of([pkg.installed]) or of(pkg.versions)
 
     def _initial_packages(self) -> set[str]:
         """Names the OS installer left installed (its initial package status).

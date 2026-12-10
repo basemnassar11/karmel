@@ -148,3 +148,14 @@ def test_launcher_ids_and_window_classes_come_from_the_packages_launchers(apt_ro
     assert items["gedit"].launcher_ids == ("org.gnome.gedit",)
     assert items["gedit"].wm_classes == ("Gedit",)
     assert items["htop"].launcher_ids == () and items["htop"].wm_classes == ()
+
+
+def test_a_deb_whose_version_left_the_lists_takes_the_origin_that_offers_another_version(apt_root):
+    apt_root.add_installed("htop", "1.0")  # the installed 1.0 is in no Packages list any more...
+    apt_root.add_available("htop", "2.0", repos=(UBUNTU_MAIN,))  # ...but the repository offers 2.0: a pending upgrade
+    apt_root.add_installed("local-tool")  # no repository knows it at all
+
+    items = {i.name: i for i in AptBackend(apt_root.build()).list_items()}
+
+    assert {(r.origin, r.archive, r.component) for r in items["htop"].apt_repos} == {("Ubuntu", "noble", "main")}
+    assert items["local-tool"].apt_repos == ()

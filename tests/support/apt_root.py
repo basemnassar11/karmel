@@ -132,11 +132,12 @@ class AptRoot:
         """Leave a downloaded package file of this size in the apt package cache."""
         self._cache[filename] = size
 
-    def add_available(self, name: str, version: str, *, depends: str = "") -> None:
-        """Add a package to the repository's Packages list (not installed)."""
+    def add_available(self, name: str, version: str, *, depends: str = "", repos: tuple[Repo, ...] = ()) -> None:
+        """Add a package to the repository's Packages list (not installed). Give `repos` to say which
+        configured repositories offer it, as for add_installed."""
         self._available.append(
             _Package(name, version, 100, "misc", "optional", False, depends,
-                     "A fixture package")
+                     "A fixture package", repos)
         )
 
     def build(self) -> Path:
@@ -147,7 +148,7 @@ class AptRoot:
         (root / "etc/apt/apt.conf").write_text(
             f'APT::Architecture "{ARCH}";\nAPT::Architectures {{ "{ARCH}"; }};\n'
         )
-        repos = sorted({r for p in self._installed for r in p.repos},
+        repos = sorted({r for p in (*self._installed, *self._available) for r in p.repos},
                        key=lambda r: (r.site, r.suite, r.component))
         (root / "etc/apt/sources.list").write_text(
             f"deb [trusted=yes] http://fixture.test/ubuntu {_SUITE} main\n"
@@ -159,7 +160,7 @@ class AptRoot:
             "".join(_stanza(p, installed=True) for p in (*self._installed, *self._rc))
         )
         (root / "var/lib/apt/lists" / _LISTS_FILE).write_text(
-            "".join(_stanza(p, installed=False) for p in self._available)
+            "".join(_stanza(p, installed=False) for p in self._available if not p.repos)
         )
         (root / "var/lib/apt/extended_states").write_text(
             "".join(f"Package: {n}\nArchitecture: {ARCH}\nAuto-Installed: 1\n\n"
@@ -209,7 +210,7 @@ class AptRoot:
                 f"Codename: {repo.suite}\nArchitectures: {ARCH}\n"
                 f"Components: {' '.join(r.component for r in siblings)}\n"
             )
-        packages = [p for p in self._installed if repo in p.repos]
+        packages = [p for p in (*self._installed, *self._available) if repo in p.repos]
         (lists / f"{prefix}_{repo.component}_binary-{ARCH}_Packages").write_text(
             "".join(_stanza(p, installed=False) for p in packages)
         )
