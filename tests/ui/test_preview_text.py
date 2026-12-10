@@ -2,9 +2,10 @@ from dataclasses import replace
 from pathlib import Path
 
 from karmel.core.model import (
-    CleanupEntry, CleanupKind, CleanupStep, FileRemoval, InstalledItem, LeftoverEntry, Preview,
+    CleanupEntry, CleanupKind, CleanupStep, FileRemoval, FlatpakFacts, FlatpakKind, InstalledItem, LeftoverEntry, Preview,
     ProtectedHit, RemovalMode, Source,
 )
+from karmel.helper.protocol import parse_plan, plan_from_preview
 from karmel.ui.preview_text import (
     cleanup_entry_text, cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines,
     space_summary, space_text,
@@ -37,13 +38,14 @@ def test_confirm_button_is_enabled_for_a_snap():
     assert confirm_text(replace(preview(), item=InstalledItem("app", "1", Source.SNAP, 0, True))).sensitive
 
 
-def test_confirm_button_stays_disabled_for_a_source_that_cannot_be_removed_yet():
-    flatpak = replace(preview(), item=InstalledItem("app", "1", Source.FLATPAK, 0, True))
+def test_confirm_button_is_enabled_for_a_flatpak_and_its_plan_is_one_the_helper_accepts():
+    for per_user in (True, False):
+        facts = FlatpakFacts("app/org.x.App/x86_64/stable", FlatpakKind.APP, per_user, "flathub")
+        flatpak = replace(preview(), item=InstalledItem("App", "1", Source.FLATPAK, 0, True, flatpak=facts))
 
-    text = confirm_text(flatpak)
-
-    assert text.sensitive is False
-    assert text.reason == "Removal arrives in a later version"
+        assert confirm_text(flatpak).sensitive is True
+        plan = parse_plan(plan_from_preview(flatpak).to_line(), "remove")
+        assert plan.items == (facts.ref,) and plan.per_user is per_user
 
 
 def test_confirm_button_for_a_single_item():
