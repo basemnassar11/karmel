@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from karmel.core.model import InstalledItem
+from karmel.core.model import InstalledItem, Source
 from karmel.core.trust import TrustLevel, rate
 from karmel.i18n import _
 
@@ -58,3 +58,12 @@ def details(item: InstalledItem) -> DetailsText:
         rating=trust_label(rating.level),
         evidence=tuple(e.text for e in rating.evidence),
     )
+
+
+def unavailable_notice(unavailable: list[Source]) -> str:
+    """The banner text for Sources missing from this machine; empty if none are."""
+    if not unavailable:
+        return ""
+    names = ", ".join(s.label for s in unavailable)
+    template = _("{sources} is unavailable") if len(unavailable) == 1 else _("{sources} are unavailable")
+    return template.format(sources=names)

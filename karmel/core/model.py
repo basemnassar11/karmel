@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
+from datetime import datetime
 
 
 class Source(enum.Enum):
@@ -32,6 +33,19 @@ class AptRepo:
 
 
 @dataclass(frozen=True)
+class SnapFacts:
+    """What snapd reports that later Trust rules need (empty strings mean unknown)."""
+
+    snap_type: str  # app, base, os, snapd, kernel, gadget
+    base: str
+    confinement: str  # strict, classic, devmode
+    devmode: bool
+    publisher_validation: str  # verified, starred, unproven; "" without a publisher
+    store_signed: bool  # False for side-loaded snaps (no snap-id or publisher)
+    connected_interfaces: tuple[str, ...]  # interfaces this snap's plugs are connected on
+
+
+@dataclass(frozen=True)
 class InstalledItem:
     """One unit installed by exactly one Source, with the facts backends report."""
 
@@ -46,3 +60,10 @@ class InstalledItem:
     # Provenance facts for Trust (APT only): the repositories offering this exact
     # version. Empty means a local .deb or a repository that was removed.
     apt_repos: tuple[AptRepo, ...] = ()
+    # Shown in the list when the Source knows them.
+    description: str = ""
+    installed_date: datetime | None = None  # "Installed or updated"
+    icon: str = ""
+    revision: str = ""
+    channel: str = ""
+    snap: SnapFacts | None = None  # set for Snap items only

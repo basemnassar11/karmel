@@ -8,7 +8,7 @@ from karmel.core.classification import is_application
 from karmel.core.inventory import Inventory
 from karmel.core.model import InstalledItem
 from karmel.i18n import _
-from karmel.ui.row_text import TRUST_NOTE, describe, details
+from karmel.ui.row_text import TRUST_NOTE, describe, details, unavailable_notice
 from karmel.ui.scan_worker import ScanWorker
 
 
@@ -42,6 +42,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         view = Adw.ToolbarView()
         view.add_top_bar(header)
+        self._banner = Adw.Banner()
+        view.add_top_bar(self._banner)
         view.set_content(self._stack)
         self.set_content(view)
 
@@ -156,6 +158,9 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_done(self, inventory: Inventory) -> None:
         items = sorted(inventory.items, key=lambda i: i.name.casefold())
         self._store.splice(0, self._store.get_n_items(), [ItemObject(i) for i in items])
+        notice = unavailable_notice(inventory.unavailable)
+        self._banner.set_title(notice)
+        self._banner.set_revealed(bool(notice))
         self._stack.set_visible_child_name("list")
 
     def _show_message(self, title: str, description: str) -> None:
