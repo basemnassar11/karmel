@@ -2,9 +2,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from karmel.core.model import (
-    InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
+    CleanupEntry, CleanupKind, CleanupStep, InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
 )
-from karmel.ui.preview_text import confirm_text, leftover_text, refusal_lines, space_text
+from karmel.ui.preview_text import cleanup_step_text, confirm_text, leftover_text, refusal_lines, space_text
 
 
 def item(name):
@@ -57,3 +57,17 @@ def test_leftover_user_data_row_shows_the_full_path_and_size():
     entry = LeftoverEntry(Path("/home/me/.config/app"), 2048, ticked=False)
 
     assert leftover_text(entry) == ("/home/me/.config/app", "2.0\u00a0kB")
+
+
+def test_cleanup_step_row_counts_what_it_removes_and_the_size():
+    step = CleanupStep(CleanupKind.PACKAGE_CACHE, (CleanupEntry("a.deb", 1000), CleanupEntry("b.deb", 500)))
+
+    assert cleanup_step_text(step) == ("Clear the package cache", "2 items, 1.5\u00a0kB")
+
+
+def test_a_skipped_cleanup_step_gives_the_reason():
+    step = CleanupStep(CleanupKind.UNUSED_PACKAGES, (CleanupEntry("sudo", 0),),
+                       (ProtectedHit(item("sudo"), ("It lets administrators run commands.",)),))
+
+    assert cleanup_step_text(step) == (
+        "Remove unused packages", "Skipped. sudo: It lets administrators run commands.")
