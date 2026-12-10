@@ -13,11 +13,12 @@ from karmel.helper.protocol import plan_from_preview
 from karmel.i18n import _
 from karmel.launcher import Launcher, Outcome, OutcomeKind
 from karmel.machine_facts import read_machine_facts
+from karmel.ui.cleanup_group import build_cleanup_group
 from karmel.ui.operation_text import cancel_state, phase_text, result_text
 from karmel.ui.operation_worker import OperationWorker
 from karmel.ui.preview_text import (
-    CLEANUP_HEADING, DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, cleanup_entry_text,
-    cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines, space_summary,
+    DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, confirm_text, file_lines, leftover_text,
+    refusal_lines, space_summary,
 )
 from karmel.ui.preview_worker import PreviewWorker
 
@@ -220,19 +221,7 @@ class PreviewDialog(Adw.Dialog):
         """
         if not preview.cleanup_steps:
             return
-        group = Adw.PreferencesGroup(title=CLEANUP_HEADING)
-        for step in preview.cleanup_steps:
-            title, subtitle = cleanup_step_text(step)
-            row = Adw.ExpanderRow(title=GLib.markup_escape_text(title),
-                                  subtitle=GLib.markup_escape_text(subtitle))
-            check = Gtk.CheckButton(active=step.ticked and self._step_ticks.get(step.kind, True),
-                                    sensitive=not step.skipped, valign=Gtk.Align.CENTER)
-            check.connect("toggled", lambda c, k=step.kind: self._step_ticks.__setitem__(k, c.get_active()))
-            row.add_prefix(check)
-            for entry in step.entries:
-                name, detail = cleanup_entry_text(entry)
-                row.add_row(Adw.ActionRow(title=GLib.markup_escape_text(name), subtitle=detail))
-            group.add(row)
+        group = build_cleanup_group(preview.cleanup_steps, self._step_ticks)
         self._groups.add(group)
         self._shown.append(group)
 

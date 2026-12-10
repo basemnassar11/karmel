@@ -124,6 +124,9 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
     user = pwd.getpwuid(mode.uid)
     home = Path(environ[TEST_HOME_VAR]) if mode.test_root and TEST_HOME_VAR in environ else Path(user.pw_dir)
     side = UserSide(mode.uid, user.pw_name, home, Commands(mode.test_root, environ.get(TEST_SYSTEMCTL_VAR, "")))
+    if plan.action == "cleanup":
+        from karmel.helper.system_cleanup import system_cleanup  # here, not at the top: it uses this module's helpers
+        return system_cleanup(plan, system, channel, history, side, mode.test_root, environ)
     if plan.action == "reinstall":
         from karmel.helper.reinstall import reinstall  # here, not at the top: it uses this module's helpers
         return reinstall(plan, system, channel, history, side, mode.test_root, environ)

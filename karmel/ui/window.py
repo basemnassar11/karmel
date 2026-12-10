@@ -17,6 +17,7 @@ from karmel.ui.background import BackgroundCall
 from karmel.ui.checksum_worker import ChecksumWorker
 from karmel.ui.details_text import details, sort_label
 from karmel.ui.row_text import TRUST_NOTE, describe, unavailable_notice
+from karmel.ui.cleanup_dialog import CleanupDialog
 from karmel.ui.history_dialog import HistoryDialog
 from karmel.ui.preview_dialog import PreviewDialog
 from karmel.ui.repair_dialog import RepairDialog
@@ -50,6 +51,9 @@ class MainWindow(Adw.ApplicationWindow):
         history = Gtk.Button(label=_("History"))
         history.connect("clicked", lambda _b: HistoryDialog(on_reinstalled=self._start_scan).present(self))
         header.pack_start(history)
+        cleanup = Gtk.Button(label=_("Clean up system"))
+        cleanup.connect("clicked", lambda _b: self._open_cleanup())
+        header.pack_start(cleanup)
 
         self._stack = Gtk.Stack()
         self._stack.add_named(self._build_scanning_page(), "scanning")
@@ -214,6 +218,9 @@ class MainWindow(Adw.ApplicationWindow):
         if backend:
             PreviewDialog(backend, item, self._inventory.items, on_removed=self._start_scan,
                           on_repair=self._open_repair).present(self)
+
+    def _open_cleanup(self) -> None:
+        CleanupDialog(self._by_source, on_cleaned=self._start_scan).present(self)
 
     def _open_repair(self) -> None:
         RepairDialog(on_repaired=self._start_scan).present(self)

@@ -93,19 +93,23 @@ class SnapBackend(SourceBackend):
             raise SimulationCancelled
         revisions = self._get("/v2/snaps?select=all")
         mine = [s for s in revisions if s["name"] == item.name]
-        # Disabled revisions of the other snaps; an active (current) revision is never listed.
-        old = sorted((s for s in revisions if s["status"] != "active" and s["name"] != item.name),
-                     key=lambda s: (s["name"], len(s["revision"]), s["revision"]))
         if progress:
             progress(1, 1)
         return Simulation(
             space_freed=sum(s.get("installed-size", 0) for s in mine),
             used_by=self._content_consumers(item.name),
-            old_revisions=tuple(
-                CleanupEntry(s["name"], s.get("installed-size", 0),
-                             _("Revision {rev}").format(rev=s["revision"]), s["revision"])
-                for s in old),
+            old_revisions=self.old_revisions(item.name),
         )
+
+    def old_revisions(self, besides: str | None = None) -> tuple[CleanupEntry, ...]:
+        """The Snap Cleanup Step's candidates: disabled revisions of every snap but `besides`.
+        An active (current) revision is never listed."""
+        old = sorted((s for s in self._get("/v2/snaps?select=all")
+                      if s["status"] != "active" and s["name"] != besides),
+                     key=lambda s: (s["name"], len(s["revision"]), s["revision"]))
+        return tuple(CleanupEntry(s["name"], s.get("installed-size", 0),
+                                  _("Revision {rev}").format(rev=s["revision"]), s["revision"])
+                     for s in old)
 
     def _content_consumers(self, name: str) -> tuple[str, ...]:
         """Other snaps connected to a content slot this snap provides."""

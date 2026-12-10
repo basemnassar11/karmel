@@ -9,38 +9,29 @@ from __future__ import annotations
 
 import enum
 import json
-import posixpath
-import re
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import CleanupKind, LeftBehindKind, Preview, RemovalMode, Source
+from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
 from karmel.core.repair import RepairPreview
+from karmel.helper.plan_fields import (  # noqa: F401  (re-exported: the window and the tests import them from here)
+    APT_STEPS, FILE_STEPS, FLATPAK_STEPS, LEFT_BEHIND_KINDS, LEFT_BEHIND_STEP, MAX_CLEANUP_FILES, MAX_KEPT,
+    MAX_LEFT_BEHIND, MAX_OLD_REVISIONS, MAX_USER_DATA, NAME_RE, REF_RE, SNAP_NAME_RE, SNAP_REVISION_RE, SNAP_STEPS,
+    STEPS, PlanRejected, _fingerprint, _left_behind, _names, _old_revisions, _paths, _refs, _steps, _user_data)
+
+if TYPE_CHECKING:
+    from karmel.core.system_cleanup import CleanupPreview
 
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
 ACTIONS = ("remove", "cleanup", "reinstall", "repair")
-IMPLEMENTED = ("remove", "reinstall", "repair")
+IMPLEMENTED = ("remove", "reinstall", "repair", "cleanup")
 PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
-MAX_KEPT = 500
-MAX_USER_DATA = 50  # ticked Leftover User Data folders in one plan
-MAX_CLEANUP_FILES = 100  # launchers, autostart entries and icons in one plan
-MAX_OLD_REVISIONS = 1000
-MAX_LEFT_BEHIND = 1000  # Left-behind Entries confirmed in one plan
 # An AppImage or Manual Install plan names its item by absolute path (items[0]), not by name.
 FILE_SOURCES = ("appimage", "manual")
-# The Cleanup Steps the helper can run per Source, in the order they run (a step's wire name is its kind's).
-APT_STEPS = tuple(k.name.lower() for k in (
-    CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE))
-SNAP_STEPS = (CleanupKind.OLD_SNAP_REVISIONS.name.lower(),)
-LEFT_BEHIND_STEP = CleanupKind.LEFT_BEHIND.name.lower()  # any Source
-LEFT_BEHIND_KINDS = tuple(k.name for k in LeftBehindKind)
-FILE_STEPS = (CleanupKind.LAUNCHERS_AND_ICONS.name.lower(),)
-FLATPAK_STEPS = (CleanupKind.UNUSED_RUNTIMES.name.lower(),)
-STEPS = {source: (*steps, LEFT_BEHIND_STEP) for source, steps in {
-    "apt": APT_STEPS, "snap": SNAP_STEPS, "flatpak": FLATPAK_STEPS, "appimage": FILE_STEPS, "manual": FILE_STEPS}.items()}
 
 
 class Exit(enum.IntEnum):
@@ -55,26 +46,12 @@ class Exit(enum.IntEnum):
     INTERRUPTED = 5  # stopped part way; the result line says what state it left
 
 
-# Debian package names (policy 5.6.1): lower-case letters, digits and + - . only, at
-# least two characters, starting alphanumeric; an optional :architecture. No shell
-# metacharacter, space, slash or leading dash can pass, whatever uses the name later.
-NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]{1,127}(:[a-z0-9\-]{1,32})?")
-FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
-# Snap names (lower-case words joined by single hyphens) and revisions ("9313", or "x1" for a local snap).
-SNAP_NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
-SNAP_REVISION_RE = re.compile(r"x?[0-9]{1,12}")
-# A Flatpak ref: app/<id>/<arch>/<branch> or runtime/<name>/<arch>/<branch>; no slash, space or leading dash in a part.
-REF_RE = re.compile(r"(app|runtime)/[A-Za-z0-9][A-Za-z0-9_.\-]{0,254}/[A-Za-z0-9_\-]{1,32}/[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}")
 SOURCES = ("apt", "snap", "flatpak", *FILE_SOURCES)
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
 # user_data, cleanup_files and left_behind absent mean none; per_user is for Flatpak only;
 # history and restore_snapshot are a Reinstall's.
 _OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
-
-
-class PlanRejected(Exception):
-    """The plan is not acceptable; the message is plain language for the user."""
 
 
 @dataclass(frozen=True)
@@ -156,20 +133,13 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
     if ticked_steps is None:
         ticked_steps = [s.kind for s in preview.cleanup_steps if s.ticked]
     names = {k.name.lower() for k in ticked_steps}
-    old = tuple(
-        (e.name, e.revision) for step in preview.cleanup_steps
-        if step.kind is CleanupKind.OLD_SNAP_REVISIONS and step.ticked and step.kind in ticked_steps
-        for e in step.entries)
+    old = _old_revisions_ticked(preview.cleanup_steps, ticked_steps)
     files = {}
     if source in (Source.APPIMAGE, Source.MANUAL):
         launchers = CleanupKind.LAUNCHERS_AND_ICONS in ticked_steps
         files = {"items": (str(preview.files[0].path),),
                  "cleanup_files": tuple(str(f.path) for f in preview.cleanup_files) if launchers else ()}
-    confirmed = tuple(dict.fromkeys(  # a mime type listed in two groups is one entry to the helper
-        (e.left_behind.kind.name, str(e.left_behind.path), e.left_behind.detail)
-        for step in preview.cleanup_steps
-        if step.kind is CleanupKind.LEFT_BEHIND and step.kind in ticked_steps
-        for e in step.entries if e.left_behind))
+    confirmed = _left_behind_ticked(preview.cleanup_steps, ticked_steps)
     return Plan(**{
         "action": "remove", "source": source.name.lower(), "mode": preview.mode,
         "items": (preview.item.flatpak.ref if flatpak else preview.item.name,),
@@ -179,6 +149,31 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
         "user_data": tuple(str(p) for p in user_data), "left_behind": confirmed,
         "per_user": flatpak and preview.item.flatpak.per_user, **files,
     })
+
+
+def _old_revisions_ticked(steps, ticked: Collection[CleanupKind]) -> tuple[tuple[str, str], ...]:
+    return tuple((e.name, e.revision) for step in steps
+                 if step.kind is CleanupKind.OLD_SNAP_REVISIONS and step.ticked and step.kind in ticked
+                 for e in step.entries)
+
+
+def _left_behind_ticked(steps, ticked: Collection[CleanupKind]) -> tuple[tuple[str, str, str], ...]:
+    return tuple(dict.fromkeys(  # a mime type listed in two groups is one entry to the helper
+        (e.left_behind.kind.name, str(e.left_behind.path), e.left_behind.detail)
+        for step in steps if step.kind is CleanupKind.LEFT_BEHIND and step.kind in ticked
+        for e in step.entries if e.left_behind))
+
+
+def plan_from_cleanup(preview: CleanupPreview, ticked_steps: Collection[CleanupKind] | None = None) -> Plan:
+    """The plan for a confirmed "Clean up system" Preview: no items, the ticked steps (the Preview's
+    own defaults when ticked_steps is None) with their snap revisions and Left-behind Entries."""
+    if ticked_steps is None:
+        ticked_steps = [s.kind for s in preview.steps if s.ticked]
+    names = {k.name.lower() for k in ticked_steps}
+    return Plan("cleanup", "system", RemovalMode.REMOVE, (), (), preview.fingerprint,
+                tuple(n for n in STEPS["system"] if n in names),
+                old_revisions=_old_revisions_ticked(preview.steps, ticked_steps),
+                left_behind=_left_behind_ticked(preview.steps, ticked_steps))
 
 
 def plan_from_repair(preview: RepairPreview) -> Plan:
@@ -201,6 +196,8 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected("The plan does not match the action that was approved.")
     if action not in IMPLEMENTED:
         raise PlanRejected(f"The action {action!r} is not available in this version.")
+    if action == "cleanup":
+        return _cleanup_plan(data)
     source = data["source"]
     if source not in SOURCES:
         raise PlanRejected("Only APT packages, snaps, Flatpaks, AppImages and Manual Installs can be removed in this version.")
@@ -246,6 +243,20 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
                 left_behind=_left_behind(data.get("left_behind", []), steps))
 
 
+def _cleanup_plan(data: dict) -> Plan:
+    """"Clean up system": no item, nothing to keep, every step by name; the helper reads each
+    Source again and acts only on what the fingerprint says the Preview showed."""
+    if (data["source"] != "system" or data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != []
+            or {"user_data", "per_user", "cleanup_files"} & set(data)):
+        raise PlanRejected("A system cleanup names no items.")
+    steps = _steps(data["steps"], "system")
+    old_revisions = _old_revisions(data["old_revisions"])
+    if old_revisions and "old_snap_revisions" not in steps:
+        raise PlanRejected("Old revisions are named but their cleanup step is not ticked.")
+    return Plan("cleanup", "system", RemovalMode.REMOVE, (), (), _fingerprint(data), steps,
+                old_revisions=old_revisions, left_behind=_left_behind(data.get("left_behind", []), steps))
+
+
 def _file_plan(data: dict, action: str, mode: RemovalMode) -> Plan:
     """Shape only: the helper checks where each path is, and that it is this item's."""
     items = _paths(data["items"], "items", limit=1)
@@ -258,93 +269,6 @@ def _file_plan(data: dict, action: str, mode: RemovalMode) -> Plan:
     return Plan(action, data["source"], mode, items, (), _fingerprint(data), steps,
                 _user_data(data.get("user_data", [])), cleanup_files=cleanup,
                 left_behind=_left_behind(data.get("left_behind", []), steps))
-
-
-def _paths(value, field: str, limit: int) -> tuple[str, ...]:
-    """Absolute, already tidy paths (no "..", "//", "." or trailing slash), so no spelling variant gets through."""
-    if not isinstance(value, list) or len(value) > limit:
-        raise PlanRejected(f"The plan's {field} must be a short list of paths.")
-    for path in value:
-        if (not isinstance(path, str) or not path.startswith("/") or "\0" in path or len(path) > 4096
-                or posixpath.normpath(path) != path):
-            raise PlanRejected(f"The plan's {field} contains something that is not a plain absolute path.")
-    if len(set(value)) != len(value):
-        raise PlanRejected(f"The plan's {field} repeats a path.")
-    return tuple(value)
-
-
-def _fingerprint(data: dict) -> str:
-    digest = data["fingerprint"]
-    if not isinstance(digest, str) or not FINGERPRINT_RE.fullmatch(digest):
-        raise PlanRejected("The plan's fingerprint is malformed.")
-    return digest
-
-
-def _steps(value, source: str) -> tuple[str, ...]:
-    if not isinstance(value, list) or any(n not in STEPS[source] for n in value) or len(set(value)) != len(value):
-        raise PlanRejected("The plan's steps are not a list of known cleanup steps.")
-    return tuple(value)
-
-
-def _user_data(value) -> tuple[str, ...]:
-    """Only the shape here; the helper checks each path against the item's own folders."""
-    if not isinstance(value, list) or len(value) > MAX_USER_DATA:
-        raise PlanRejected("The plan's user_data must be a short list of folders.")
-    for path in value:
-        if not isinstance(path, str) or not path.startswith("/") or "\0" in path or len(path) > 4096:
-            raise PlanRejected("The plan's user_data contains something that is not an absolute path.")
-    if len(set(value)) != len(value):
-        raise PlanRejected("The plan's user_data repeats a folder.")
-    return tuple(value)
-
-
-def _left_behind(value, steps: tuple[str, ...]) -> tuple[tuple[str, str, str], ...]:
-    """Only the shape here: the helper acts on an entry only if its own scan finds it too."""
-    if not isinstance(value, list) or len(value) > MAX_LEFT_BEHIND:
-        raise PlanRejected("The plan's left_behind must be a list of entries.")
-    for entry in value:
-        if not (isinstance(entry, list) and len(entry) == 3 and all(isinstance(s, str) for s in entry)
-                and entry[0] in LEFT_BEHIND_KINDS and entry[1].startswith("/")
-                and "\0" not in entry[1] + entry[2] and len(entry[1]) <= 4096 and len(entry[2]) <= 4096):
-            raise PlanRejected("The plan's left_behind contains something that is not an entry.")
-    entries = tuple((k, p, d) for k, p, d in value)
-    if len(set(entries)) != len(entries):
-        raise PlanRejected("The plan's left_behind repeats an entry.")
-    if entries and LEFT_BEHIND_STEP not in steps:
-        raise PlanRejected("Left-behind Entries are named but their cleanup step is not ticked.")
-    return entries
-
-
-def _old_revisions(value) -> tuple[tuple[str, str], ...]:
-    if not isinstance(value, list) or len(value) > MAX_OLD_REVISIONS:
-        raise PlanRejected("The plan's old_revisions must be a list of snap revisions.")
-    pairs = []
-    for pair in value:
-        if not (isinstance(pair, list) and len(pair) == 2
-                and all(isinstance(s, str) for s in pair)
-                and SNAP_NAME_RE.fullmatch(pair[0]) and SNAP_REVISION_RE.fullmatch(pair[1])):
-            raise PlanRejected("The plan's old_revisions contains something that is not a snap revision.")
-        pairs.append((pair[0], pair[1]))
-    if len(set(pairs)) != len(pairs):
-        raise PlanRejected("The plan's old_revisions repeats a revision.")
-    return tuple(pairs)
-
-
-def _refs(value) -> tuple[str, ...]:
-    if not isinstance(value, list) or len(value) > 1 or not all(isinstance(r, str) and REF_RE.fullmatch(r) for r in value):
-        raise PlanRejected("The plan's items contains something that is not a Flatpak ref.")
-    return tuple(value)
-
-
-def _names(value, field: str, limit: int = 1, snap: bool = False) -> tuple[str, ...]:
-    if not isinstance(value, list) or len(value) > limit:
-        raise PlanRejected(f"The plan's {field} must be a short list of package names.")
-    for name in value:
-        if not isinstance(name, str) or not (SNAP_NAME_RE if snap else NAME_RE).fullmatch(name):
-            raise PlanRejected(f"The plan's {field} contains something that is not a package name.")
-    if len(set(value)) != len(value):
-        raise PlanRejected(f"The plan's {field} repeats a package name.")
-    return tuple(value)
 
 
 def encode_event(event: str, **fields) -> bytes:

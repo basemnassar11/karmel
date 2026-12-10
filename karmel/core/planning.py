@@ -102,13 +102,17 @@ def _cleanup_steps(
 ) -> tuple[CleanupStep, ...]:
     """The item's Source's Cleanup Steps, each checked against the Protected Item rules on its own."""
     if item.source is Source.SNAP:
-        # Old revisions of other snaps are never an item, so nothing protected can be in them.
-        return (CleanupStep(CleanupKind.OLD_SNAP_REVISIONS, sim.old_revisions),) if sim.old_revisions else ()
+        return _snap_cleanup_steps(sim)
     if item.source is Source.APT:
         return _apt_cleanup_steps(sim, machine)
     if item.source is Source.FLATPAK:
         return _flatpak_cleanup_steps(sim, machine)
     return _file_cleanup_steps(sim)
+
+
+def _snap_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
+    # Old revisions of other snaps are never an item, so nothing protected can be in them.
+    return (CleanupStep(CleanupKind.OLD_SNAP_REVISIONS, sim.old_revisions),) if sim.old_revisions else ()
 
 
 def _apt_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
@@ -133,7 +137,10 @@ def _file_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
 
 
 def _flatpak_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
-    entries = tuple(CleanupEntry(i.name, i.installed_size) for i in sim.unused_refs)
+    entries = tuple(
+        CleanupEntry(i.name, i.installed_size,
+                     _("User installation") if i.flatpak.per_user else _("System installation"))
+        for i in sim.unused_refs)
     return (CleanupStep(CleanupKind.UNUSED_RUNTIMES, entries, protected.check(sim.unused_refs, machine)),)
 
 

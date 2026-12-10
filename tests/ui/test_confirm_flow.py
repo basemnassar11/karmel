@@ -34,7 +34,7 @@ def test_confirming_removes_the_item_and_tells_the_window_to_rescan(root):
     line = run_dialog("ok", root)
 
     assert line == ("OUTCOME Removed | 2 items were removed (app, lib). No space was freed.\n"
-                    "left_behind: nothing to clean | removed callback: True")
+                    "Left-behind entries: nothing to clean | removed callback: True")
     assert AptBackend(root).list_items() == []
 
 

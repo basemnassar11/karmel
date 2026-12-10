@@ -19,7 +19,7 @@ from karmel.core.fingerprint import fingerprint
 from karmel.core.model import CleanupKind, RemovalMode
 from karmel.helper.channel import Channel
 from karmel.helper.left_behind_cleanup import snap_footprint
-from karmel.helper.protocol import LEFT_BEHIND_STEP, Exit, Plan, PlanRejected
+from karmel.helper.protocol import LEFT_BEHIND_STEP, SNAP_STEPS, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.snapd_client import SnapdClient, SnapdError
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryWriter
@@ -34,15 +34,19 @@ STEP_OLD_REVISIONS = CleanupKind.OLD_SNAP_REVISIONS.value
 _UNREADABLE = (OSError, ValueError, KeyError, SnapdError)  # snapd absent, or not answering sensibly
 
 
+def snap_socket(test_root: Path | None, environ: Mapping[str, str]) -> Path:
+    """snapd's socket; in test mode never the real one: unset means "no snapd here"."""
+    if test_root:
+        return Path(environ.get(TEST_SNAPD_VAR) or test_root / "run/snapd.socket")
+    return Path(SNAPD_SOCKET)
+
+
 def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root: Path | None,
                 environ: Mapping[str, str], user: UserSide) -> Exit:
     # main.py owns the shared result and step plumbing; imported here to avoid a cycle.
     from karmel.helper.main import TRASH_NOTE, _cancelled, _finish, _step, _trash_user_data, run_left_behind
 
-    if test_root:  # never falls back to the real socket: unset means "no snapd here"
-        socket = Path(environ.get(TEST_SNAPD_VAR) or test_root / "run/snapd.socket")
-    else:
-        socket = Path(SNAPD_SOCKET)
+    socket = snap_socket(test_root, environ)
     root = test_root or Path("/")
     backend = SnapBackend(socket)
     # ponytail: a poll every 0.5 s costs nothing next to a removal; tests poll fast.
@@ -128,29 +132,37 @@ def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root:
 
 def _remove_old_revisions(plan: Plan, channel: Channel, history: HistoryWriter,
                           snapd: SnapdClient, root: Path) -> list[str]:
-    """The Cleanup Step: one POST per revision. Returns what failed, each with its reason."""
+    """The Cleanup Step after a Removal. Returns what failed, each with its reason."""
     if not plan.old_revisions:
         return []
+    result = old_revisions_step(plan.old_revisions, snapd, root)
+    history.step(STEP_OLD_REVISIONS, result.outcome, result.space_freed)
+    channel.emit("step", name=STEP_OLD_REVISIONS, outcome=result.outcome, space_freed=result.space_freed,
+                 reason=result.reason)
+    return result.reason.split("; ") if result.reason else []
+
+
+def old_revisions_step(old_revisions: tuple[tuple[str, str], ...], snapd: SnapdClient, root: Path) -> StepResult:
+    """The "old versions of other snaps" Cleanup Step: one POST per revision, then trust snapd's
+    list, not its answers. Also the standalone "Clean up system" step."""
     free_before = _free(root)
     problems = {}
-    for snap, revision in plan.old_revisions:
+    for snap, revision in old_revisions:
         try:
             snapd.wait(snapd.remove(snap, revision=revision))
         except (SnapdError, OSError, ValueError) as error:
             problems[(snap, revision)] = str(error)
-    try:  # trust snapd's list, not its answers
+    try:
         left = {(s["name"], s["revision"]) for s in snapd.get("/v2/snaps?select=all")}
     except _UNREADABLE:
-        left = set(plan.old_revisions)
-    for pair in plan.old_revisions:
+        left = set(old_revisions)
+    for pair in old_revisions:
         if pair in left:
             problems.setdefault(pair, "it is still installed")
     reasons = [f"{snap} {revision}: {why}" for (snap, revision), why in problems.items()]
-    outcome, freed = ("failed" if reasons else "done"), max(_free(root) - free_before, 0)
-    history.step(STEP_OLD_REVISIONS, outcome, freed)
-    channel.emit("step", name=STEP_OLD_REVISIONS, outcome=outcome, space_freed=freed,
-                 reason="; ".join(reasons))
-    return reasons
+    return StepResult(
+        SNAP_STEPS[0], "failed" if reasons else "done", max(_free(root) - free_before, 0),
+        "; ".join(reasons), tuple(f"{snap} {revision}" for snap, revision in old_revisions if (snap, revision) not in problems))
 
 
 def _failed(channel: Channel, history: HistoryWriter, backend: SnapBackend, name: str,

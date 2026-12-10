@@ -140,6 +140,13 @@ class FlatpakBackend(SourceBackend):
         return tuple(self._item(inst, r, catalogs)
                      for r in inst.list_unused_refs_with_options(None, None, options))
 
+    def unused_items(self) -> tuple[InstalledItem, ...]:
+        """Every unused runtime and extension in every installation this backend sees (standalone
+        cleanup); each item's flatpak facts say which installation it is in."""
+        catalogs = self._catalogs()
+        return tuple(self._item(inst, r, catalogs)
+                     for inst in self._installations() for r in inst.list_unused_refs())
+
     def _catalogs(self) -> dict | None:
         return {} if self._read_catalogs else None
 
