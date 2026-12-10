@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
 from karmel.core.repair import RepairPreview
+from karmel.helper.protocol_reinstall import parse_reinstall
+from karmel.helper.plan import PLAN_VERSION, Plan  # noqa: F401  (re-exported)
 from karmel.helper.plan_fields import (  # noqa: F401  (re-exported: the window and the tests import them from here)
     APT_STEPS, FILE_STEPS, FLATPAK_STEPS, LEFT_BEHIND_KINDS, LEFT_BEHIND_STEP, MAX_CLEANUP_FILES, MAX_KEPT,
     MAX_LEFT_BEHIND, MAX_OLD_REVISIONS, MAX_USER_DATA, NAME_RE, REF_RE, SNAP_NAME_RE, SNAP_REVISION_RE, SNAP_STEPS,
@@ -28,7 +30,6 @@ if TYPE_CHECKING:
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
 ACTIONS = ("remove", "cleanup", "reinstall", "repair")
 IMPLEMENTED = ("remove", "reinstall", "repair", "cleanup")
-PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
 # An AppImage or Manual Install plan names its item by absolute path (items[0]), not by name.
 FILE_SOURCES = ("appimage", "manual")
@@ -52,48 +53,6 @@ _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "finge
 # history and restore_snapshot are a Reinstall's.
 _OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
-
-
-@dataclass(frozen=True)
-class Plan:
-    action: str
-    source: str
-    mode: RemovalMode
-    items: tuple[str, ...]
-    mark_explicit: tuple[str, ...]
-    fingerprint: str
-    steps: tuple[str, ...] = ()  # the ticked Cleanup Steps, by wire name (STEPS[source]): the one place the choice lives
-    user_data: tuple[str, ...] = ()  # ticked Leftover User Data folders, moved to the Trash
-    # Snap only: the (snap, revision) pairs the ticked "old versions of other snaps" step removes.
-    old_revisions: tuple[tuple[str, str], ...] = ()
-    per_user: bool = False  # Flatpak only: the item lives in the user installation
-    history: str = ""  # Reinstall only: the id of the History record of the removal it undoes
-    restore_snapshot: bool = False  # Reinstall of a snap only: also restore snapd's backup snapshot
-    # AppImage and Manual Install only: the ticked launchers, autostart entries and icons.
-    cleanup_files: tuple[str, ...] = ()
-    # The Left-behind Entries the Preview showed, as (kind name, path, detail). The helper scans
-    # again after the Removal and only acts on what is still dangling (and on new ones).
-    left_behind: tuple[tuple[str, str, str], ...] = ()
-
-    def to_dict(self) -> dict:
-        extra = {"user_data": list(self.user_data)} if self.user_data else {}
-        if self.action == "reinstall":
-            extra |= {"history": self.history, "restore_snapshot": self.restore_snapshot}
-        if self.left_behind:
-            extra["left_behind"] = [list(e) for e in self.left_behind]
-        if self.source == "flatpak":
-            extra["per_user"] = self.per_user
-        if self.cleanup_files:
-            extra["cleanup_files"] = list(self.cleanup_files)
-        return {
-            "version": PLAN_VERSION, "action": self.action, "source": self.source,
-            "mode": self.mode.name.lower(), "items": list(self.items),
-            "mark_explicit": list(self.mark_explicit), "fingerprint": self.fingerprint,
-            "steps": list(self.steps), "old_revisions": [list(r) for r in self.old_revisions], **extra,
-        }
-
-    def to_line(self) -> bytes:
-        return json.dumps(self.to_dict()).encode() + b"\n"
 
 
 @dataclass(frozen=True)
@@ -215,8 +174,6 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
             raise PlanRejected("A repair names no items.")
         return Plan(action, "apt", mode, (), (), _fingerprint(data))
     if action == "reinstall":
-        from karmel.helper.protocol_reinstall import parse_reinstall  # here: it uses this module's checks
-
         return parse_reinstall(data, source, mode, snap, flatpak)
     if "history" in data or "restore_snapshot" in data:
         raise PlanRejected("Only a reinstall names a History record.")

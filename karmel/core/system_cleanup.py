@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from karmel.core.model import CleanupStep, Simulation
-from karmel.core.planning import _apt_cleanup_steps, _flatpak_cleanup_steps, _left_behind_step, _snap_cleanup_steps
+from karmel.core.planning import apt_cleanup_steps, flatpak_cleanup_steps, left_behind_step, snap_cleanup_steps
 from karmel.core.protected import MachineFacts
 
 if TYPE_CHECKING:  # the window and the helper pass the backends in; only the types are needed here
@@ -58,10 +58,10 @@ def plan_cleanup(
     With a system root ("/" on a real machine) the Left-behind Entries step is there too."""
     sim = simulate_cleanup(apt, snap, flatpak)
     return CleanupPreview(sim, (
-        *(_apt_cleanup_steps(sim, machine) if apt else ()),
-        *(_snap_cleanup_steps(sim) if snap else ()),
-        *(_flatpak_cleanup_steps(sim, machine) if flatpak else ()),
-        *(_left_behind_step(system_root, home) if system_root else ()),
+        *(apt_cleanup_steps(sim, machine) if apt else ()),
+        *(snap_cleanup_steps(sim) if snap else ()),
+        *(flatpak_cleanup_steps(sim, machine) if flatpak else ()),
+        *(left_behind_step(system_root, home) if system_root else ()),
     ))
 
 

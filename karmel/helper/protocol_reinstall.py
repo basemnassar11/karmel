@@ -8,7 +8,8 @@ import re
 
 from karmel.core.model import RemovalMode
 from karmel.core.reinstall import ReinstallPreview
-from karmel.helper.protocol import Plan, PlanRejected, _fingerprint, _names, _refs
+from karmel.helper.plan import Plan
+from karmel.helper.plan_fields import PlanRejected, _fingerprint, _names, _refs
 
 HISTORY_ID_RE = re.compile(r"[0-9a-f]{32}")  # an Operation's id in the History
 

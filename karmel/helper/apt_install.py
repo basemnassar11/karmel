@@ -16,7 +16,7 @@ from apt.progress.base import AcquireProgress
 
 from karmel.backends.apt import AptBackend
 from karmel.backends.apt_repair import open_cache
-from karmel.helper.apt_system import APT_MARK, FixtureSystem, LockBusy, NotStarted, _Progress, _stanzas, is_lock_error
+from karmel.helper.apt_system import APT_MARK, FixtureSystem, LockBusy, NotStarted, Progress, stanzas, is_lock_error
 
 
 class Cancelled(Exception):
@@ -77,7 +77,7 @@ def install(system, name: str, expected: set[str], progress: Callable[[int, int]
         _fixture_install(system, cache, expected, progress)
         return
     try:
-        cache.commit(fetch_progress=_Download(progress, lambda: False), install_progress=_Progress(progress))
+        cache.commit(fetch_progress=_Download(progress, lambda: False), install_progress=Progress(progress))
     except (apt_pkg.Error, apt.cache.LockFailedException) as error:
         if is_lock_error(error):
             raise LockBusy(str(error)) from None
@@ -112,7 +112,7 @@ def _fixture_install(system: FixtureSystem, cache, expected: set[str], progress)
     if system._behaviour == "does-nothing":
         return
     path = system.root / "var/lib/dpkg/status"
-    kept = [s for s in _stanzas(path) if _field_of(s) not in expected]  # a package left in the rc state
+    kept = [s for s in stanzas(path) if _field_of(s) not in expected]  # a package left in the rc state
     new = []
     for name in sorted(expected):
         record = str(cache[name].candidate.record)

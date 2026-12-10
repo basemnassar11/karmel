@@ -83,12 +83,12 @@ def plan_removal(
         used_by=sim.used_by,
         cleanup_steps=(
             *_cleanup_steps(item, sim, machine),
-            *(_left_behind_step(system_root, home) if system_root else ()),
+            *(left_behind_step(system_root, home) if system_root else ()),
         ),
     )
 
 
-def _left_behind_step(root: Path, home: Path | None) -> tuple[CleanupStep, ...]:
+def left_behind_step(root: Path, home: Path | None) -> tuple[CleanupStep, ...]:
     def entry(e: LeftBehindEntry) -> CleanupEntry:
         detail = f"{e.kind.value}: {e.detail}" if e.detail else e.kind.value
         return CleanupEntry(str(e.path), 0, detail, left_behind=e)
@@ -102,20 +102,20 @@ def _cleanup_steps(
 ) -> tuple[CleanupStep, ...]:
     """The item's Source's Cleanup Steps, each checked against the Protected Item rules on its own."""
     if item.source is Source.SNAP:
-        return _snap_cleanup_steps(sim)
+        return snap_cleanup_steps(sim)
     if item.source is Source.APT:
-        return _apt_cleanup_steps(sim, machine)
+        return apt_cleanup_steps(sim, machine)
     if item.source is Source.FLATPAK:
-        return _flatpak_cleanup_steps(sim, machine)
+        return flatpak_cleanup_steps(sim, machine)
     return _file_cleanup_steps(sim)
 
 
-def _snap_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
+def snap_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
     # Old revisions of other snaps are never an item, so nothing protected can be in them.
     return (CleanupStep(CleanupKind.OLD_SNAP_REVISIONS, sim.old_revisions),) if sim.old_revisions else ()
 
 
-def _apt_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
+def apt_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
     def entries(items):
         return tuple(CleanupEntry(i.name, i.installed_size) for i in items)
 
@@ -136,7 +136,7 @@ def _file_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
                         tuple(CleanupEntry(str(f.path), f.size) for f in sim.cleanup_files)),)
 
 
-def _flatpak_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
+def flatpak_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
     entries = tuple(
         CleanupEntry(i.name, i.installed_size,
                      _("User installation") if i.flatpak.per_user else _("System installation"))

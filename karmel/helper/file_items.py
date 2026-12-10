@@ -27,12 +27,11 @@ from karmel.backends.file_removal import ICON_SUFFIXES, FilePlanner
 from karmel.backends.manual import ManualInstallBackend, package_owned
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import FileFacts, FileRemoval, InstalledItem, RemovalMode, Simulation, Source
-from karmel.helper.channel import Channel
 from karmel.helper.left_behind_cleanup import file_footprint
+from karmel.helper.ops import TRASH_NOTE, Run, cancelled, finish, run_left_behind, step, trash_user_data
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import LEFT_BEHIND_STEP, Exit, Plan, PlanRejected
 from karmel.helper.user_files import UnsafePath, check_leftover_path, check_on_disk, trash_paths
-from karmel.history import HistoryWriter
 
 TEST_TOOLS_VAR = "KARMEL_HELPER_TEST_TOOLS"  # test mode only: a folder of fake cache tools
 _SOURCES = {"appimage": Source.APPIMAGE, "manual": Source.MANUAL}
@@ -151,10 +150,8 @@ def refresh_caches(removed: list[Path], planner: FilePlanner, tools: Path) -> st
 
 # -- the whole Operation -------------------------------------------------------------------------
 
-def remove_files(plan: Plan, channel: Channel, history: HistoryWriter, user, root: Path, tools: Path) -> Exit:
-    from karmel.helper.main import (  # here, not at the top: main imports this module
-        TRASH_NOTE, _cancelled, _finish, _step, _trash_user_data, run_left_behind)
-
+def remove_files(run: Run, tools: Path) -> Exit:
+    plan, channel, history, user, root = run.plan, run.channel, run.history, run.user, run.root
     channel.emit("phase", phase="preparing", cancellable=True)
     home = user.home
     main, cleanup = check_paths(plan, home, root)
@@ -165,17 +162,17 @@ def remove_files(plan: Plan, channel: Channel, history: HistoryWriter, user, roo
             if home not in path.parents:
                 check_system_path(path, root, owned)  # root's own look, before anything else
         if channel.cancel_requested():
-            return _cancelled(channel, history)
+            return cancelled(channel, history)
         found = _as_user(user, lambda: _inspect(plan.source, main, cleanup, home, root))
         _compare(plan, main, cleanup, found)
         user_data = [check_leftover_path(text, home, found["names"]) for text in plan.user_data]
     except Changed:
-        return _finish(channel, Exit.NOTHING_CHANGED, "changed",
+        return finish(channel, Exit.NOTHING_CHANGED, "changed",
                        "The system changed since the Preview. Nothing was changed.")
     except UnsafePath as error:
         raise PlanRejected(str(error)) from None
     if channel.cancel_requested():
-        return _cancelled(channel, history)
+        return cancelled(channel, history)
 
     channel.emit("phase", phase="changing", cancellable=False)  # cancel is refused from here
     history.begin()
@@ -185,7 +182,7 @@ def remove_files(plan: Plan, channel: Channel, history: HistoryWriter, user, roo
     deleted: list[str] = []
     failed: list[dict] = []
     freed = 0
-    for done, (path, step) in enumerate(targets, 1):
+    for done, (path, kind) in enumerate(targets, 1):
         in_home = home in path.parents
         space = 0
         if in_home:
@@ -195,17 +192,17 @@ def remove_files(plan: Plan, channel: Channel, history: HistoryWriter, user, roo
             reason = _delete(path)
             space = max(shutil.disk_usage(path.parent).free - before, 0) if not reason else 0
         freed += space
-        _step(channel, history, step, "failed" if reason else "done", space, reason=reason,
+        step(channel, history, kind, "failed" if reason else "done", space, reason=reason,
               home_folder=str(path) if in_home else "")
         channel.emit("progress", done=done, total=len(targets))
         if not reason:
             gone.append(path)
             (trashed if in_home else deleted).append(str(path))
-        elif step == "remove":  # the item itself did not go: stop, and say where that leaves things
+        elif kind == "remove":  # the item itself did not go: stop, and say where that leaves things
             state = (f"{path} is still there, possibly with some files missing." if os.path.lexists(path)
                      else f"{path} is gone.")
             history.finish("failed", f"{reason} {state}", freed)
-            return _finish(channel, Exit.FAILED, "failed", f"The removal did not finish: {reason}", state=state)
+            return finish(channel, Exit.FAILED, "failed", f"The removal did not finish: {reason}", state=state)
         else:
             failed.append({"path": str(path), "reason": reason})
 
@@ -213,10 +210,10 @@ def remove_files(plan: Plan, channel: Channel, history: HistoryWriter, user, roo
     steps = []
     if LEFT_BEHIND_STEP in plan.steps:
         footprint = file_footprint(main, (path.stem for path in cleanup))
-        steps.append(run_left_behind(plan, footprint, root, user, channel, history))
-    leftover_trashed, leftover_failed = _trash_user_data(user_data, user, channel, history)
+        steps.append(run_left_behind(run, footprint))
+    leftover_trashed, leftover_failed = trash_user_data(user_data, run)
     history.finish("done", space_freed=freed)
-    return _finish(
+    return finish(
         channel, Exit.OK, "done", "Removed.", removed=[_item(plan.source, main).name], space_freed=freed,
         trashed=leftover_trashed, user_data_failed=leftover_failed, files_trashed=trashed,
         files_deleted=deleted, files_failed=failed, caches_refreshed=cache == "", steps=[r.to_dict() for r in steps],
@@ -269,8 +266,6 @@ def _delete(path: Path) -> str:
 
 def _refresh_everywhere(gone, home, planner, tools, user, channel, history) -> str | None:
     """Caches are refreshed by whoever removed the files: the user for home, root for the rest."""
-    from karmel.helper.main import _step
-
     home_gone = [p for p in gone if home in p.parents]
     results = [refresh_caches([p for p in gone if p not in home_gone], planner, tools)]
     if home_gone:
@@ -282,5 +277,5 @@ def _refresh_everywhere(gone, home, planner, tools, user, channel, history) -> s
     if not ran:
         return None
     problems = [r for r in ran if r]
-    _step(channel, history, "refresh_caches", "failed" if problems else "done", reason="; ".join(problems))
+    step(channel, history, "refresh_caches", "failed" if problems else "done", reason="; ".join(problems))
     return "; ".join(problems)

@@ -77,7 +77,7 @@ class AptSystem:
         if marked != expected:
             raise NotStarted("The packages to remove changed while starting.")
         try:
-            cache.commit(install_progress=_Progress(progress))
+            cache.commit(install_progress=Progress(progress))
         except (apt_pkg.Error, apt.cache.LockFailedException) as error:
             if is_lock_error(error):
                 raise LockBusy(str(error)) from None
@@ -109,7 +109,7 @@ class AptSystem:
         if not (marked_installs or marked_removals):
             return
         try:
-            cache.commit(install_progress=_Progress(progress))
+            cache.commit(install_progress=Progress(progress))
         except (apt_pkg.Error, apt.cache.LockFailedException) as error:
             if is_lock_error(error):
                 raise LockBusy(str(error)) from None
@@ -125,7 +125,7 @@ class AptSystem:
         if {p.name for p in cache.get_changes() if p.marked_delete} != expected:
             raise NotStarted("The packages to remove changed while starting.")
         try:
-            cache.commit(install_progress=_Progress(progress))
+            cache.commit(install_progress=Progress(progress))
         except (apt_pkg.Error, apt.cache.LockFailedException) as error:
             if is_lock_error(error):
                 raise LockBusy(str(error)) from None
@@ -143,7 +143,7 @@ class AptSystem:
                        timeout=600, stdin=subprocess.DEVNULL)
 
 
-class _Progress(InstallProgress):
+class Progress(InstallProgress):
     def __init__(self, progress: Callable[[int, int], None]):
         super().__init__()
         self._progress = progress
@@ -174,7 +174,7 @@ class FixtureSystem(AptSystem):
 
     def mark_manual(self, names: list[str]) -> None:
         path = self.root / "var/lib/apt/extended_states"
-        kept = [s for s in _stanzas(path) if _field(s, "Package") not in names]
+        kept = [s for s in stanzas(path) if _field(s, "Package") not in names]
         path.write_text("".join(s + "\n\n" for s in kept))
 
     def remove(self, name: str, purge: bool, expected: set[str],
@@ -187,7 +187,7 @@ class FixtureSystem(AptSystem):
         if self._behaviour in ("stops-part-way", "dies-mid-package"):
             expected = {name}
         out = []
-        for stanza in _stanzas(path):
+        for stanza in stanzas(path):
             if _field(stanza, "Package") not in expected:
                 out.append(stanza)
             elif self._behaviour == "dies-mid-package":
@@ -235,7 +235,7 @@ class FixtureSystem(AptSystem):
     def _drop(self, names: set[str], purge: bool) -> None:
         path = self.root / "var/lib/dpkg/status"
         out = []
-        for stanza in _stanzas(path):
+        for stanza in stanzas(path):
             if _field(stanza, "Package") not in names:
                 out.append(stanza)
             elif not purge:
@@ -255,7 +255,7 @@ class FixtureSystem(AptSystem):
             raise NotStarted("What fixing the dependencies would change differs from the Preview.")
         path = self.root / "var/lib/dpkg/status"
         out = []
-        for stanza in _stanzas(path):
+        for stanza in stanzas(path):
             if _field(stanza, "Package") in marked_removals:  # removed, configuration kept
                 stanza = stanza.replace("install ok installed", "deinstall ok config-files")
             out.append(stanza)
@@ -272,7 +272,7 @@ _UNFINISHED = re.compile(r"^(Status: .* )(?:unpacked|half-configured|triggers-aw
                          re.M)
 
 
-def _stanzas(path: Path) -> list[str]:
+def stanzas(path: Path) -> list[str]:
     return [s for s in path.read_text().split("\n\n") if s.strip()]
 
 

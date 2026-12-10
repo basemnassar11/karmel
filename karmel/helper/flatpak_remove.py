@@ -17,22 +17,20 @@ from pathlib import Path
 from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_installations
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
-from karmel.helper.channel import Channel
 from karmel.helper.left_behind_cleanup import flatpak_footprint
-from karmel.helper.main import TRASH_NOTE, UserSide, _cancelled, _finish, _step, _trash_user_data, run_left_behind
+from karmel.helper.ops import CHANGED, TRASH_NOTE, Run, UserSide, cancelled, finish, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import FLATPAK_STEPS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.user_files import UnsafePath, check_leftover_path
-from karmel.history import HistoryWriter
 from karmel.machine_facts import read_machine_facts
 
 TEST_FLATPAK_VAR = "KARMEL_HELPER_TEST_FLATPAK"  # test mode only: a fake libflatpak's state file
 UNUSED_STEP = FLATPAK_STEPS[0]  # "unused_runtimes"
-CHANGED = "The system changed since the Preview. Nothing was changed."
 SYSTEM_INSTALLATION = Path("/var/lib/flatpak")
 
 
-def remove_flatpak(plan: Plan, channel: Channel, history: HistoryWriter, user: UserSide,
-                   test_root: Path | None, environ: Mapping[str, str]) -> Exit:
+def remove_flatpak(run: Run) -> Exit:
+    plan, channel, history, user, test_root, environ = (
+        run.plan, run.channel, run.history, run.user, run.test_root, run.environ)
     ref = plan.items[0]
     app_id = ref.split("/")[1]
     channel.emit("phase", phase="preparing", cancellable=True)
@@ -57,15 +55,15 @@ def remove_flatpak(plan: Plan, channel: Channel, history: HistoryWriter, user: U
     try:
         verdict = attempt(remove=False)
     except Exception as error:  # the child could not drop, crashed or died: nothing was changed
-        return _finish(channel, Exit.FAILED, "failed",
+        return finish(channel, Exit.FAILED, "failed",
                        f"Karmel could not check this safely: {error}. Nothing was changed.")
     if verdict["status"] == "refused":
         raise PlanRejected(verdict["message"])
     if verdict["status"] == "changed":
-        return _finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
     history.details.update(verdict["details"])  # what a Reinstall needs to put it back from the same remote
     if channel.cancel_requested():
-        return _cancelled(channel, history)
+        return cancelled(channel, history)
 
     channel.emit("phase", phase="changing", cancellable=False)
     history.begin()
@@ -73,30 +71,29 @@ def remove_flatpak(plan: Plan, channel: Channel, history: HistoryWriter, user: U
         done = attempt(remove=True)
     except Exception as error:  # it may have changed things before it died
         reason = f"The removal did not finish: {error}"
-        _step(channel, history, "remove", "failed")
+        step(channel, history, "remove", "failed")
         history.finish("interrupted", reason)
-        return _finish(channel, Exit.INTERRUPTED, "interrupted", reason)
+        return finish(channel, Exit.INTERRUPTED, "interrupted", reason)
     if done["status"] in ("refused", "changed"):  # the system moved between the check and the change
         history.finish("failed", CHANGED)
-        return _finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
 
     channel.emit("phase", phase="verifying", cancellable=False)
     if done["status"] == "failed":
         reason = f"The removal did not finish: {done['message']}"
-        _step(channel, history, "remove", "failed")
+        step(channel, history, "remove", "failed")
         history.finish("failed", f"{reason} {done['state']}")
-        return _finish(channel, Exit.FAILED, "failed", reason, state=done["state"])
-    _step(channel, history, "remove", "done", done["space_freed"])
+        return finish(channel, Exit.FAILED, "failed", reason, state=done["state"])
+    step(channel, history, "remove", "done", done["space_freed"])
     steps = [StepResult.from_dict(d) for d in done["steps"]]
     for result in steps:  # the Removal is done whatever its Cleanup Steps did
-        _step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
+        step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
     if LEFT_BEHIND_STEP in plan.steps:
-        steps.append(run_left_behind(plan, flatpak_footprint(app_id, user.home), test_root or Path("/"),
-                                     user, channel, history))
-    trashed, failed = _trash_user_data(user_data, user, channel, history)
+        steps.append(run_left_behind(run, flatpak_footprint(app_id, user.home)))
+    trashed, failed = trash_user_data(user_data, run)
     total = max(done["space_freed"] + sum(r.space_freed for r in steps), 0)
     history.finish("done", space_freed=total)
-    return _finish(channel, Exit.OK, "done", "Removed.", removed=[app_id], marked_explicit=[],
+    return finish(channel, Exit.OK, "done", "Removed.", removed=[app_id], marked_explicit=[],
                    space_freed=total, steps=[r.to_dict() for r in steps], trashed=trashed,
                    user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
 

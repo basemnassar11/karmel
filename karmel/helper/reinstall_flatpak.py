@@ -10,20 +10,17 @@ and may only plan the ref and the runtimes it needs.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from pathlib import Path
-
 from karmel.backends.flatpak import FlatpakBackend, PreviewChanged
 from karmel.core.reinstall import refusal, reinstall_fingerprint
-from karmel.helper.channel import Channel
-from karmel.helper.flatpak_remove import CHANGED, _child_env, _libflatpak
-from karmel.helper.main import UserSide, _cancelled, _finish, _step
+from karmel.helper.flatpak_remove import _child_env, _libflatpak
+from karmel.helper.ops import CHANGED, Run, cancelled, finish, step
 from karmel.helper.protocol import Exit, Plan, PlanRejected
-from karmel.history import HistoryEntry, HistoryWriter
+from karmel.history import HistoryEntry
 
 
-def reinstall_flatpak(plan: Plan, entry: HistoryEntry, details: dict, channel: Channel, history: HistoryWriter,
-                      user: UserSide, test_root: Path | None, environ: Mapping[str, str]) -> Exit:
+def reinstall_flatpak(run: Run, entry: HistoryEntry, details: dict) -> Exit:
+    plan, channel, history, user, test_root, environ = (
+        run.plan, run.channel, run.history, run.user, run.test_root, run.environ)
     ref = plan.items[0]
     app_id = ref.split("/")[1]
     channel.emit("phase", phase="preparing", cancellable=True)
@@ -42,14 +39,14 @@ def reinstall_flatpak(plan: Plan, entry: HistoryEntry, details: dict, channel: C
     try:
         verdict = attempt(install=False)
     except Exception as error:  # the child could not drop, crashed or died: nothing was changed
-        return _finish(channel, Exit.FAILED, "failed",
+        return finish(channel, Exit.FAILED, "failed",
                        f"Karmel could not check this safely: {error}. Nothing was changed.")
     if verdict["status"] == "refused":
         raise PlanRejected(verdict["message"])
     if verdict["status"] == "changed":
-        return _finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
     if channel.cancel_requested():
-        return _cancelled(channel, history)
+        return cancelled(channel, history)
 
     channel.emit("phase", phase="changing", cancellable=False)
     history.begin()
@@ -57,22 +54,22 @@ def reinstall_flatpak(plan: Plan, entry: HistoryEntry, details: dict, channel: C
         done = attempt(install=True)
     except Exception as error:  # it may have changed things before it died
         reason = f"The installation did not finish: {error}"
-        _step(channel, history, "install", "failed")
+        step(channel, history, "install", "failed")
         history.finish("interrupted", reason)
-        return _finish(channel, Exit.INTERRUPTED, "interrupted", reason)
+        return finish(channel, Exit.INTERRUPTED, "interrupted", reason)
     if done["status"] in ("refused", "changed"):  # the system moved between the check and the change
         history.finish("failed", CHANGED)
-        return _finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
 
     channel.emit("phase", phase="verifying", cancellable=False)
     if done["status"] == "failed":
         reason = f"The installation did not finish: {done['message']}"
-        _step(channel, history, "install", "failed")
+        step(channel, history, "install", "failed")
         history.finish("failed", f"{reason} {done['state']}")
-        return _finish(channel, Exit.FAILED, "failed", reason, state=done["state"])
-    _step(channel, history, "install", "done")
+        return finish(channel, Exit.FAILED, "failed", reason, state=done["state"])
+    step(channel, history, "install", "done")
     history.finish("done")
-    return _finish(channel, Exit.OK, "done", "Reinstalled.", installed=[app_id])
+    return finish(channel, Exit.OK, "done", "Reinstalled.", installed=[app_id])
 
 
 def _do(plan: Plan, entry: HistoryEntry, details: dict, installations, transactions, install: bool) -> dict:
