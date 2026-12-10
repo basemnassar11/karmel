@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+# Karmel's launcher (/usr/bin/karmel): the same package the root helper imports.
+import sys
+
+sys.path.insert(0, "/usr/lib/karmel")
+
+from karmel.ui.app import main
+
+raise SystemExit(main())

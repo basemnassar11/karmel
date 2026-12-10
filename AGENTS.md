@@ -35,3 +35,4 @@ Tests mirror the layers under `tests/` and drive public seams, not internals. Th
 Real removals run only in disposable LXD VMs: `scripts/vm-test.sh` (see README.md) creates a 24.04 or 26.04 VM, runs `tests/vm/provision.sh` in it, runs each scenario in `tests/vm/scenarios/` (bash, sourcing `tests/vm/lib.sh`; adding a file adds a scenario, and `tests/vm/test_scenarios.py` picks it up), and destroys the VM. It fails with install instructions when `lxc` is missing, and `--dry-run` prints the lxc commands. `tests/vm/test_harness.py` checks the harness without a VM. Never run the scenarios' commands on the dev machine.
 
 Keep every file under about 20 KB (the pre-commit hook rejects larger ones); split at natural seams.
+- The .deb, `debian/` and the generated Trust Rating page: see `docs/agents/packaging.md`.

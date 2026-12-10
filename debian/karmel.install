@@ -1,0 +1,6 @@
+karmel                                                  usr/lib/karmel
+data/karmel                                             usr/bin
+data/karmel-helper                                      usr/libexec/karmel
+data/polkit/io.github.basemnassar11.Karmel.policy       usr/share/polkit-1/actions
+data/io.github.basemnassar11.Karmel.desktop             usr/share/applications
+data/io.github.basemnassar11.Karmel.svg                 usr/share/icons/hicolor/scalable/apps

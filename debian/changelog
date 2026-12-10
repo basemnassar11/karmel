@@ -1,0 +1,6 @@
+karmel (0.1.0) noble; urgency=medium
+
+  * First release: inventory, Trust Rating, safe Removal, Reinstall, Repair and
+    Clean up system.
+
+ -- Basem Nassar <basemnassar11@users.noreply.github.com>  Fri, 11 Dec 2026 02:20:38 +0300
