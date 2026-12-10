@@ -15,7 +15,7 @@ from pathlib import Path
 
 from karmel.backends.apt import AptBackend
 from karmel.backends.apt_repair import simulate_repair
-from karmel.core.model import RemovalMode
+from karmel.core.model import CleanupKind, RemovalMode
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
 from karmel.core.repair import plan_repair
@@ -84,12 +84,16 @@ def plan_json(plan: Plan | dict) -> bytes:
     return json.dumps(data).encode() + b"\n"
 
 
-def preview_plan(root, name: str, mode=RemovalMode.REMOVE, keep=frozenset(), user_data=()) -> Plan:
-    """The plan the window would send for this Removal: made from a real Preview."""
+APT_STEPS = (CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE)
+
+
+def preview_plan(root, name: str, mode=RemovalMode.REMOVE, keep=frozenset(), user_data=(), steps=()) -> Plan:
+    """The plan the window would send for this Removal: made from a real Preview.
+    user_data: the Leftover User Data ticked; steps: the Cleanup Steps ticked (CleanupKinds). None by default."""
     backend = AptBackend(root)
     item = next(i for i in backend.list_items() if i.name == name)
     preview = plan_removal(backend, item, mode, frozenset(keep), machine=MachineFacts())
-    return plan_from_preview(preview, user_data)
+    return plan_from_preview(preview, user_data, steps)
 
 
 def repair_plan(root) -> Plan:

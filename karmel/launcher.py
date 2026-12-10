@@ -16,7 +16,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from karmel.helper.protocol import Exit, Plan
+from karmel.helper.protocol import Exit, Plan, StepResult
 from karmel.i18n import _
 
 HELPER_PATH = "/usr/libexec/karmel/karmel-helper"
@@ -59,6 +59,7 @@ class Outcome:
     state: str = ""  # where the system stands after a failure
     space_freed: int = 0
     removed: tuple[str, ...] = ()
+    steps: tuple[StepResult, ...] = ()  # the Cleanup Steps that followed a Removal
     trashed: tuple[str, ...] = ()  # Leftover User Data folders moved to the Trash
     trash_failed: tuple[str, ...] = ()  # folders it could not move
 
@@ -158,6 +159,8 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
         return Outcome(
             kind, result.get("message", ""), space_freed=_int(result.get("space_freed")),
             removed=tuple(n for n in result.get("removed", []) if isinstance(n, str)),
+            steps=tuple(r for d in result.get("steps") or [] if isinstance(d, dict)
+                        and (r := StepResult.from_dict(d))),
             trashed=tuple(p for p in result.get("trashed", []) if isinstance(p, str)),
             trash_failed=tuple(f["path"] for f in result.get("user_data_failed", [])
                                if isinstance(f, dict) and isinstance(f.get("path"), str)))

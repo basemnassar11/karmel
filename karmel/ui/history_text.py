@@ -8,6 +8,7 @@ from gi.repository import GLib
 
 from karmel.history import HistoryEntry, HistoryStep
 from karmel.i18n import _
+from karmel.ui.operation_text import freed_text, step_name
 
 EMPTY_TEXT = _("Nothing has been removed or cleaned up yet.")
 
@@ -34,7 +35,7 @@ def _step_name(name: str) -> str:
         "keep": _("Keep unticked dependencies"), "remove": _("Remove"),
         "configure": _("Finish interrupted changes"), "fix-broken": _("Fix broken dependencies"),
         "user_data": _("Move Leftover User Data to the Trash"),
-    }.get(name, name)
+    }.get(name) or step_name(name)
 
 
 def _status(entry: HistoryEntry) -> str:
@@ -50,10 +51,15 @@ def _status(entry: HistoryEntry) -> str:
 
 
 def _step_line(step: HistoryStep) -> str:
+    if step.outcome in ("skipped", "failed") and step.reason:
+        outcome = _("skipped") if step.outcome == "skipped" else _("failed")
+        return f"{_step_name(step.name)}: {outcome}. {step.reason}"
     outcome = _("done") if step.outcome == "done" else _("failed")
     line = f"{_step_name(step.name)}: {outcome}"
     if step.space_freed > 0:
         line += ", " + _("{size} freed").format(size=GLib.format_size(step.space_freed))
+    elif step.space_freed < 0:
+        line += ", " + freed_text(step.space_freed)
     if step.home_folder:
         line += " " + _("(in {folder})").format(folder=step.home_folder)
     return line

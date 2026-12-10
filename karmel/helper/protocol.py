@@ -26,6 +26,11 @@ MAX_PLAN_BYTES = 128 * 1024
 MAX_KEPT = 500
 MAX_USER_DATA = 50  # ticked Leftover User Data folders in one plan
 MAX_OLD_REVISIONS = 1000
+# The Cleanup Steps the helper can run per Source, in the order they run (a step's wire name is its kind's).
+APT_STEPS = tuple(k.name.lower() for k in (
+    CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE))
+SNAP_STEPS = (CleanupKind.OLD_SNAP_REVISIONS.name.lower(),)
+STEPS = {"apt": APT_STEPS, "snap": SNAP_STEPS}
 
 
 class Exit(enum.IntEnum):
@@ -49,7 +54,7 @@ FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
 SNAP_NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 SNAP_REVISION_RE = re.compile(r"x?[0-9]{1,12}")
 SOURCES = ("apt", "snap")
-_KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions"}
+_KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
 _OPTIONAL_KEYS = {"user_data"}  # absent means none
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
@@ -66,8 +71,9 @@ class Plan:
     items: tuple[str, ...]
     mark_explicit: tuple[str, ...]
     fingerprint: str
+    steps: tuple[str, ...] = ()  # the ticked Cleanup Steps, by wire name (STEPS[source]): the one place the choice lives
     user_data: tuple[str, ...] = ()  # ticked Leftover User Data folders, moved to the Trash
-    # Snap only: the (snap, revision) pairs of the ticked "old versions of other snaps" step.
+    # Snap only: the (snap, revision) pairs the ticked "old versions of other snaps" step removes.
     old_revisions: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict:
@@ -76,30 +82,57 @@ class Plan:
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),
             "mark_explicit": list(self.mark_explicit), "fingerprint": self.fingerprint,
-            "old_revisions": [list(r) for r in self.old_revisions], **extra,
+            "steps": list(self.steps), "old_revisions": [list(r) for r in self.old_revisions], **extra,
         }
 
     def to_line(self) -> bytes:
         return json.dumps(self.to_dict()).encode() + b"\n"
 
 
+@dataclass(frozen=True)
+class StepResult:
+    name: str  # one of APT_STEPS
+    outcome: str  # "done", "failed" or "skipped"
+    space_freed: int = 0  # bytes; measured, so it can be negative when other programs wrote meanwhile
+    reason: str = ""  # why a step failed or was skipped
+    cleaned: tuple[str, ...] = ()  # package or file names the step took
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "outcome": self.outcome, "space_freed": self.space_freed,
+                "reason": self.reason, "cleaned": list(self.cleaned)}
+
+    @staticmethod
+    def from_dict(data: dict) -> StepResult | None:
+        """A step from the helper's result line; None when it is not one."""
+        try:
+            return StepResult(
+                str(data["name"]), str(data["outcome"]), int(data["space_freed"]),
+                str(data.get("reason", "")), tuple(str(n) for n in data.get("cleaned", ())))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
 def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
-                      unticked_steps: Collection[CleanupKind] = ()) -> Plan:
-    """The plan for a confirmed Preview: the item, the unticked dependencies, the ticked
-    Cleanup Steps' entries (so far a snap's old revisions), the fingerprint, and the
-    Leftover User Data the user left ticked (none by default: never silent)."""
+                      ticked_steps: Collection[CleanupKind] | None = None) -> Plan:
+    """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint,
+    the Cleanup Steps the user left ticked (the Preview's own defaults when ticked_steps is None;
+    steps the helper cannot run for this Source are left out), those steps' entries (so far a
+    snap's old revisions), and the Leftover User Data left ticked (none by default: never silent)."""
     source = preview.item.source
     if source not in (Source.APT, Source.SNAP):
         raise ValueError("only APT and Snap Removals reach the helper in this version")
+    if ticked_steps is None:
+        ticked_steps = [s.kind for s in preview.cleanup_steps if s.ticked]
+    names = {k.name.lower() for k in ticked_steps}
     old = tuple(
         (e.name, e.revision) for step in preview.cleanup_steps
-        if step.kind is CleanupKind.OLD_SNAP_REVISIONS and step.ticked and step.kind not in unticked_steps
+        if step.kind is CleanupKind.OLD_SNAP_REVISIONS and step.ticked and step.kind in ticked_steps
         for e in step.entries)
     return Plan(
         action="remove", source=source.name.lower(), mode=preview.mode, items=(preview.item.name,),
         mark_explicit=preview.mark_explicit,
         fingerprint=fingerprint(preview.item, preview.mode, preview), old_revisions=old,
-        user_data=tuple(str(p) for p in user_data),
+        steps=tuple(n for n in STEPS[source.name.lower()] if n in names), user_data=tuple(str(p) for p in user_data),
     )
 
 
@@ -131,8 +164,8 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected("The removal mode is not one of the known modes.")
     snap = source == "snap"
     if action == "repair":
-        if (source != "apt" or data["mode"] != "remove" or data["items"] != []
-                or data["mark_explicit"] != [] or data["old_revisions"] != [] or "user_data" in data):
+        if (source != "apt" or data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != []
+                or data["old_revisions"] != [] or data["steps"] != [] or "user_data" in data):
             raise PlanRejected("A repair names no items.")
         return Plan(action, "apt", mode, (), (), _fingerprint(data))
     items = _names(data["items"], "items", snap=snap)
@@ -146,8 +179,11 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected("Only a snap removal can name old revisions.")
     if items[0] in kept:
         raise PlanRejected("The item being removed cannot also be kept.")
-    return Plan(action, source, mode, items, kept, _fingerprint(data), _user_data(data.get("user_data", [])),
-                old_revisions)
+    steps = _steps(data["steps"], source)
+    if old_revisions and "old_snap_revisions" not in steps:
+        raise PlanRejected("Old revisions are named but their cleanup step is not ticked.")
+    return Plan(action, source, mode, items, kept, _fingerprint(data), steps,
+                _user_data(data.get("user_data", [])), old_revisions)
 
 
 def _fingerprint(data: dict) -> str:
@@ -155,6 +191,12 @@ def _fingerprint(data: dict) -> str:
     if not isinstance(digest, str) or not FINGERPRINT_RE.fullmatch(digest):
         raise PlanRejected("The plan's fingerprint is malformed.")
     return digest
+
+
+def _steps(value, source: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or any(n not in STEPS[source] for n in value) or len(set(value)) != len(value):
+        raise PlanRejected("The plan's steps are not a list of known cleanup steps.")
+    return tuple(value)
 
 
 def _user_data(value) -> tuple[str, ...]:

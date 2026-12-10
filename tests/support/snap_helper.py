@@ -16,7 +16,7 @@ def snap_plan(snapd, name, mode=RemovalMode.REMOVE, unticked=()) -> Plan:
     backend = SnapBackend(snapd.start().socket)
     item = next(i for i in backend.list_items() if i.name == name)
     preview = plan_removal(backend, item, mode, machine=MachineFacts())
-    return plan_from_preview(preview, unticked_steps=unticked)
+    return plan_from_preview(preview, ticked_steps=[st.kind for st in preview.cleanup_steps if st.kind not in unticked])
 
 
 def run_snap_helper(root, snapd, plan: Plan | dict, **kw) -> HelperResult:

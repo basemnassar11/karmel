@@ -9,7 +9,7 @@ import pytest
 from karmel.backends.apt import AptBackend
 from karmel.helper.protocol import Exit
 from karmel.history import read_history
-from tests.support.helper_run import plan_json, preview_plan, run_helper
+from tests.support.helper_run import APT_STEPS, plan_json, preview_plan, run_helper
 
 
 @pytest.fixture
@@ -138,3 +138,20 @@ def test_nothing_is_trashed_when_the_removal_fails(root, home):
     assert result.code == Exit.FAILED
     assert (home / ".config/app/data").exists()
 
+
+
+def test_an_apt_removal_trashes_the_user_data_after_its_cleanup_steps(apt_root, user_home):
+    apt_root.add_installed("app")
+    apt_root.add_installed("old", auto=True)
+    (user_home / ".config/app").mkdir(parents=True)
+    root = apt_root.build()
+    plan = preview_plan(root, "app", user_data=[user_home / ".config/app"], steps=APT_STEPS)
+
+    result = run(root, user_home, plan)
+
+    assert result.code == Exit.OK and result.result["status"] == "done"
+    assert [(s["name"], s["outcome"]) for s in result.result["steps"]][0] == ("unused_packages", "done")
+    assert result.result["trashed"] == [str(user_home / ".config/app")]
+    (entry,) = read_history(root / "var/lib/karmel/history.jsonl")
+    names = [s.name for s in entry.steps]
+    assert names.index("package_cache") < names.index("user_data")

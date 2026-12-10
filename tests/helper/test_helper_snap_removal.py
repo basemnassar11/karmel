@@ -292,3 +292,10 @@ def test_a_snap_plan_naming_the_snap_folder_is_refused(tmp_path, snapd, user_hom
         "KARMEL_HELPER_TEST_SNAPD": str(snapd.socket), "KARMEL_HELPER_TEST_HOME": str(user_home)})
 
     assert result.code == Exit.REFUSED and posts(snapd) == []
+
+
+def test_old_revisions_in_a_plan_whose_step_is_not_ticked_are_refused(tmp_path, snapd):
+    plan = snap_plan(snapd, "bitwarden").to_dict()
+    plan["steps"] = []
+
+    refused(tmp_path, snapd, plan)

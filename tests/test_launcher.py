@@ -9,7 +9,7 @@ import pytest
 from karmel.backends.apt import AptBackend
 from karmel.helper.protocol import Plan
 from karmel.launcher import Launcher, OutcomeKind
-from tests.support.helper_run import REPO, preview_plan
+from tests.support.helper_run import APT_STEPS, REPO, preview_plan
 
 
 def fake_pkexec(tmp_path, body: str) -> str:
@@ -199,8 +199,22 @@ def test_trashed_user_data_comes_back_in_the_outcome(tmp_path, root, user_home):
     (user_home / ".config/app").mkdir(parents=True)
     mine = launcher(tmp_path, root, AUTHORISED)
     mine._env.update(KARMEL_HELPER_TEST_HOME=str(user_home), XDG_DATA_HOME=str(user_home / ".local/share"))
-
     outcome = mine.run(preview_plan(root, "app", user_data=[user_home / ".config/app"]))
 
     assert outcome.kind is OutcomeKind.DONE
     assert outcome.trashed == (str(user_home / ".config/app"),) and outcome.trash_failed == ()
+
+
+def test_the_cleanup_steps_that_followed_a_removal_come_back_in_the_outcome(tmp_path, apt_root):
+    apt_root.add_installed("app")
+    apt_root.add_installed("old", auto=True)
+    apt_root.add_cached_deb("old_1.0_all.deb", 10)
+    root = apt_root.build()
+    plan = preview_plan(root, "app", steps=APT_STEPS)
+
+    outcome = launcher(tmp_path, root, AUTHORISED).run(plan)
+
+    assert outcome.kind is OutcomeKind.DONE
+    assert [(s.name, s.outcome, s.cleaned) for s in outcome.steps] == [
+        ("unused_packages", "done", ("old",)), ("leftover_config", "done", ()),
+        ("package_cache", "done", ("old_1.0_all.deb",))]
