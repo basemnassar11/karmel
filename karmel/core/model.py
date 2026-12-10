@@ -21,6 +21,19 @@ class Source(enum.Enum):
         return self.value
 
 
+class TrustRating(enum.Enum):
+    """How far an item can be trusted, worst last. Computed by the trust engine."""
+
+    TRUSTED = "Trusted"
+    LIKELY_SAFE = "Likely safe"
+    UNVERIFIED = "Unverified"
+    RISKY = "Risky"
+
+    @property
+    def label(self) -> str:
+        return self.value
+
+
 @dataclass(frozen=True)
 class SnapFacts:
     """What snapd reports that later Trust rules need (empty strings mean unknown)."""
@@ -48,8 +61,9 @@ class InstalledItem:
     in_os_install: bool = False  # present in the installer's initial package status
     # Shown in the list when the Source knows them.
     description: str = ""
-    installed_date: datetime | None = None  # "Installed or updated"
-    icon: str = ""
+    installed_date: datetime | None = None  # "Installed or updated"; timezone-aware
+    icon: str = ""  # themed icon name or absolute file path; "" when unknown
     revision: str = ""
     channel: str = ""
     snap: SnapFacts | None = None  # set for Snap items only
+    trust_rating: TrustRating | None = None  # None until the trust engine rates the item
