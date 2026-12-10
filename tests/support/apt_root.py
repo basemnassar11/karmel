@@ -58,6 +58,12 @@ class AptRoot:
     _installed_at: dict[str, datetime] = field(default_factory=dict)
     _payload: dict[str, dict[str, bytes]] = field(default_factory=dict)
     _conffiles: dict[str, list[str]] = field(default_factory=dict)
+    _contents: dict[str, tuple[str, int]] = field(default_factory=dict)
+
+    def add_files(self, name: str, files: dict[str, tuple[str, int]]) -> None:
+        """Make an installed package own files: {absolute path: (text, mode)}."""
+        self._files.setdefault(name, []).extend(files)
+        self._contents.update(files)
 
     def add_payload(self, name: str, files: dict[str, bytes], *, conffiles: tuple[str, ...] = ()) -> None:
         """Give an added package real files (path -> content) under the root.
@@ -169,6 +175,11 @@ class AptRoot:
                 (info / f"{name}.conffiles").write_text("\n".join(self._conffiles[name]) + "\n")
         for app, text in self._desktop.items():
             (root / app.lstrip("/")).write_text(text)
+        for file, (text, mode) in self._contents.items():
+            target = root / file.lstrip("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+            target.chmod(mode)
         return root
 
 

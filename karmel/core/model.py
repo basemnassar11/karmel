@@ -124,6 +124,20 @@ class FileFacts:
 
 
 @dataclass(frozen=True)
+class ShippedPrivileges:
+    """Privileged parts an item ships, as absolute paths on the machine, for any Source.
+
+    setuid_files: regular files with the setuid or setgid bit.
+    root_services: system services (systemd units) that run as root.
+    autostart_entries: .desktop files that start something at login.
+    """
+
+    setuid_files: tuple[str, ...] = ()
+    root_services: tuple[str, ...] = ()
+    autostart_entries: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class InstalledItem:
     """One unit installed by exactly one Source, with the facts backends report."""
 
@@ -149,6 +163,7 @@ class InstalledItem:
     checksums: ChecksumCheck | None = None  # APT only; None when not verified or not applicable
     file_facts: FileFacts | None = None  # AppImage and Manual Install only
     flatpak: FlatpakFacts | None = None  # set for Flatpak items only
+    privileges: ShippedPrivileges = field(default_factory=ShippedPrivileges)
     # Names its user data may carry besides the item's own name (Leftover User Data).
     launcher_ids: tuple[str, ...] = ()  # .desktop file names without ".desktop"
     wm_classes: tuple[str, ...] = ()  # StartupWMClass values

@@ -13,7 +13,8 @@ from karmel.backends.appimage import is_appimage
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
 from karmel.backends.desktop_entry import exec_program, is_visible, read_entry
 from karmel.backends.filefacts import read_file_facts
-from karmel.core.model import InstalledItem, Source
+from karmel.backends.privileges import combine, shipped_inside, started_by
+from karmel.core.model import InstalledItem, ShippedPrivileges, Source
 
 # Under /usr/local: files in these are tools; any other directory not listed
 # in _USR_LOCAL_STANDARD (such as /usr/local/go) is a whole installed program.
@@ -69,11 +70,18 @@ class ManualInstallBackend(SourceBackend):
                     launcher_ids=(name,) if entry else (),
                     wm_classes=(entry["StartupWMClass"],) if entry.get("StartupWMClass") else (),
                     file_facts=read_file_facts(path, st),
+                    privileges=ShippedPrivileges() if entry else self._privileges(path),  # a launcher ships nothing
                 )
             )
             if progress:
                 progress(done + 1, len(candidates))
         return items
+
+    def _privileges(self, path: Path) -> ShippedPrivileges:
+        return combine(
+            ShippedPrivileges(setuid_files=shipped_inside(self._root, path)),
+            started_by(self._root, self._home, self._logical(path)),
+        )
 
     def _opt_dirs(self, owned: set[str]) -> list[Path]:
         return [
@@ -81,7 +89,6 @@ class ManualInstallBackend(SourceBackend):
         ]
 
     def _usr_local(self, owned: set[str]) -> list[Path]:
-        # ponytail: setuid files inside a directory install are not looked for yet.
         base = self._root / "usr/local"
         found = [f for sub in _USR_LOCAL_BIN_DIRS for f in _regular_files(base / sub)]
         found += [d for d in _subdirs(base) if d.name not in _USR_LOCAL_STANDARD]

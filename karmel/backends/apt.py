@@ -13,6 +13,7 @@ from karmel.backends.base import (
     CancelledFn, ProgressFn, ScanCancelled, SimulationCancelled, SourceBackend,
 )
 from karmel.backends.desktop_entry import is_visible_launcher, read_entry
+from karmel.backends.privileges import shipped_by_package
 from karmel.core.model import AptRepo, InstalledItem, RemovalMode, Simulation, Source
 
 
@@ -62,6 +63,7 @@ class AptBackend(SourceBackend):
             wm_classes=tuple(
                 w for d in desktops if (w := (read_entry(d) or {}).get("StartupWMClass"))),
             installed_date=_mtime(listing),
+            privileges=shipped_by_package(self._root, _listed_files(listing)),
             apt_repos=tuple(
                 AptRepo(o.origin, o.archive, o.component, o.site, o.trusted)
                 for o in pkg.installed.origins
@@ -178,6 +180,10 @@ class AptBackend(SourceBackend):
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("APT execution arrives with the Removal ticket")
+
+
+def _listed_files(listing: Path | None) -> list[str]:
+    return listing.read_text(errors="replace").splitlines() if listing else []
 
 
 def _desktop_icon(desktop_file: Path) -> str:

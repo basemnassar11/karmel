@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
-from karmel.core.model import InstalledItem, SnapFacts, Source
+from karmel.core.model import InstalledItem, ShippedPrivileges, SnapFacts, Source
 
 SNAPD_SOCKET = "/run/snapd.socket"
 
@@ -101,6 +101,11 @@ def _item(snap: dict, interfaces: tuple[str, ...]) -> InstalledItem:
             store_signed="id" in snap and bool(publisher),
             connected_interfaces=interfaces,
         ),
+        privileges=ShippedPrivileges(root_services=tuple(
+            f"snap.{snap['name']}.{app['name']}.service" for app in snap.get("apps", [])
+            # ponytail: snapd runs system daemons as root; daemon-scope "user" ones are not.
+            if app.get("daemon") and app.get("daemon-scope", "system") == "system"
+        )),
     )
 
 

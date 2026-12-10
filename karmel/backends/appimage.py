@@ -8,6 +8,7 @@ from pathlib import Path
 
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
 from karmel.backends.filefacts import read_file_facts
+from karmel.backends.privileges import started_by
 from karmel.core.model import InstalledItem, Source
 
 # Folders under home that are always scanned; the user adds more in preferences.
@@ -31,8 +32,10 @@ class AppImageBackend(SourceBackend):
         self,
         home: str | Path | None = None,
         extra_folders: Callable[[], Iterable[Path]] = lambda: (),
+        root: str | Path = "/",  # tests pass a fixture tree, for the system service folders
     ):
         self._home = Path(home) if home else Path.home()
+        self._root = Path(root)
         self._extra_folders = extra_folders
 
     def is_available(self) -> bool:
@@ -63,6 +66,7 @@ class AppImageBackend(SourceBackend):
                         installed_size=st.st_size,
                         explicitly_installed=True,
                         file_facts=read_file_facts(path, st),
+                        privileges=started_by(self._root, self._home, str(path)),
                     )
                 )
             if progress:

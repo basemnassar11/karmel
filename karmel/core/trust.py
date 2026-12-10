@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from karmel.core.model import (
-    AptRepo, FlatpakFacts, FlatpakKind, InstalledItem, SnapFacts, Source,
+    AptRepo, FileFacts, FlatpakFacts, FlatpakKind, InstalledItem, SnapFacts, Source,
 )
 from karmel.i18n import _
 
@@ -81,6 +81,10 @@ def _snap(item: InstalledItem, keep: Callable[[SnapFacts], bool]) -> bool:
     return item.source is Source.SNAP and item.snap is not None and keep(item.snap)
 
 
+def _file(item: InstalledItem, keep: Callable[[FileFacts], bool]) -> bool:
+    return item.file_facts is not None and keep(item.file_facts)
+
+
 # snapd channels are track/risk[/branch], and the track may be left out ("stable").
 def _risk(channel: str) -> str:
     return next((p for p in channel.split("/") if p in ("stable", "candidate", "beta", "edge")), "")
@@ -113,6 +117,39 @@ POWERFUL_INTERFACES = {
     "system-files": _("Connected to the system-files interface, which gives access to "
                       "chosen system files."),
 }
+
+
+# -- shipped privileges: any Source ----------------------------------------
+
+def _from_ubuntu_archive(item: InstalledItem) -> bool:
+    return _apt(item, lambda r: _is_ubuntu(r) or _is_esm(r))
+
+
+def _listed(paths: tuple[str, ...], shown: int = 3) -> str:
+    more = len(paths) - shown
+    return ", ".join(paths[:shown]) + (_(" and {n} more").format(n=more) if more > 0 else "")
+
+
+# (the item's list of such parts, the Evidence text for it)
+_PRIVILEGES: tuple[tuple[Callable[[InstalledItem], tuple[str, ...]], str], ...] = (
+    (lambda i: i.privileges.setuid_files,
+     _("This item ships a setuid or setgid program ({paths}), which runs with more "
+       "privilege than the person who starts it.")),
+    (lambda i: i.privileges.root_services,
+     _("This item ships a system service that runs as root ({paths}).")),
+    (lambda i: i.privileges.autostart_entries,
+     _("This item ships an autostart entry ({paths}), so it starts when you log in.")),
+)
+
+
+def _privilege_rules() -> tuple[Rule, ...]:
+    """Always Evidence; a cap at Likely safe unless the Ubuntu archive ships it."""
+    return tuple(
+        Rule(lambda i, parts=parts, archive=archive:
+             bool(parts(i)) and _from_ubuntu_archive(i) is archive,
+             TrustLevel.TRUSTED if archive else TrustLevel.LIKELY_SAFE,
+             lambda i, parts=parts, text=text: text.format(paths=_listed(parts(i))))
+        for parts, text in _PRIVILEGES for archive in (True, False))
 
 
 def _flatpak(item: InstalledItem, keep: Callable[[FlatpakFacts], bool]) -> bool:
@@ -226,6 +263,25 @@ RULES: tuple[Rule, ...] = (
     Rule(lambda i: _snap(i, lambda f: not f.store_signed),
          TrustLevel.UNVERIFIED,
          _("Installed locally without a store signature, so nothing vouches for it.")),
+    # AppImage and Manual Install: no package manager vouches for the file
+    Rule(lambda i: _file(i, lambda f: True),
+         TrustLevel.UNVERIFIED,
+         lambda i: _("Installed outside any package manager, at {path} and owned by {owner}, "
+                     "so nothing vouches for it.").format(
+             path=i.file_facts.path, owner=i.file_facts.owner)),
+    Rule(lambda i: _file(i, lambda f: f.world_writable),
+         TrustLevel.RISKY,
+         lambda i: _("{path} can be changed by any user on this machine, so it could be "
+                     "swapped for something harmful.").format(path=i.file_facts.path)),
+    Rule(lambda i: _file(i, lambda f: f.setuid),
+         TrustLevel.RISKY,
+         lambda i: _("{path} is setuid, so it runs with its owner's privileges "
+                     "whoever starts it.").format(path=i.file_facts.path)),
+    Rule(lambda i: _file(i, lambda f: f.setgid),
+         TrustLevel.RISKY,
+         lambda i: _("{path} is setgid, so it runs with its group's privileges "
+                     "whoever starts it.").format(path=i.file_facts.path)),
+    *_privilege_rules(),
     # Flatpak
     Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and f.flathub_verified is True),
          TrustLevel.TRUSTED,
