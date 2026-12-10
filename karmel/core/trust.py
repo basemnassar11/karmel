@@ -14,8 +14,11 @@ from __future__ import annotations
 import enum
 from collections.abc import Callable
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
-from karmel.core.model import AptRepo, InstalledItem, SnapFacts, Source
+from karmel.core.model import (
+    AptRepo, FlatpakFacts, FlatpakKind, InstalledItem, SnapFacts, Source,
+)
 from karmel.i18n import _
 
 
@@ -112,6 +115,44 @@ POWERFUL_INTERFACES = {
 }
 
 
+def _flatpak(item: InstalledItem, keep: Callable[[FlatpakFacts], bool]) -> bool:
+    return item.source is Source.FLATPAK and item.flatpak is not None and keep(item.flatpak)
+
+
+def _on_flathub(f: FlatpakFacts) -> bool:
+    host = urlparse(f.origin_url or "").hostname or ""
+    return host == "flathub.org" or host.endswith(".flathub.org")
+
+
+def _is_app(f: FlatpakFacts) -> bool:
+    return f.kind is FlatpakKind.APP
+
+
+# Permission entries look like "home", "host-os:ro", "!home" (a denial, which never matches).
+def _has_fs(name: str) -> Callable[[FlatpakFacts], bool]:
+    return lambda f: any(e.split(":")[0] == name for e in f.permissions.filesystems)
+
+
+def _talks_to(bus: str) -> Callable[[FlatpakFacts], bool]:
+    return lambda f: any(n == bus and p in ("talk", "own") for n, p in f.permissions.session_bus)
+
+
+# ponytail: permissions come from the app's own metadata; user overrides are not applied.
+SANDBOX_ESCAPES: tuple[tuple[Callable[[FlatpakFacts], bool], str], ...] = (
+    (_has_fs("host"), _("Can access your whole computer's files (host filesystem access).")),
+    (_has_fs("host-os"), _("Can access the system's own files (host-os filesystem access).")),
+    (_has_fs("home"), _("Can access everything in your home folder.")),
+    (lambda f: "all" in f.permissions.devices,
+     _("Can access all devices, including cameras, disks and input devices.")),
+    (_talks_to("org.freedesktop.Flatpak"),
+     _("Can talk to the Flatpak portal, which lets it start programs outside its sandbox.")),
+    (lambda f: "session-bus" in f.permissions.sockets,
+     _("Has full access to the session bus, so it can talk to your other running programs.")),
+    (lambda f: "system-bus" in f.permissions.sockets,
+     _("Has full access to the system bus, so it can talk to system services.")),
+)
+
+
 # -- the rules ---------------------------------------------------------------
 
 RULES: tuple[Rule, ...] = (
@@ -168,6 +209,38 @@ RULES: tuple[Rule, ...] = (
     Rule(lambda i: _snap(i, lambda f: not f.store_signed),
          TrustLevel.UNVERIFIED,
          _("Installed locally without a store signature, so nothing vouches for it.")),
+    # Flatpak
+    Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and f.flathub_verified is True),
+         TrustLevel.TRUSTED,
+         _("Verified on Flathub: Flathub has confirmed the publisher is the app's developer.")),
+    Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and _is_app(f) and f.flathub_verified is False),
+         TrustLevel.LIKELY_SAFE,
+         _("From Flathub, but the publisher is not verified there.")),
+    Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and _is_app(f) and f.flathub_verified is None),
+         TrustLevel.LIKELY_SAFE,
+         _("From Flathub, but verification status unknown offline.")),
+    Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and not _is_app(f)
+                            and f.flathub_verified is None),
+         TrustLevel.LIKELY_SAFE,
+         _("From Flathub, which has no publisher verification for runtimes and extensions.")),
+    Rule(lambda i: _flatpak(i, lambda f: bool(f.origin_url) and not _on_flathub(f)
+                            and f.remote_gpg_verify is True),
+         TrustLevel.LIKELY_SAFE,
+         _("From another remote than Flathub whose packages are GPG-verified.")),
+    Rule(lambda i: _flatpak(i, lambda f: f.remote_gpg_verify is False),
+         TrustLevel.UNVERIFIED,
+         _("From a remote that is set up without GPG verification.")),
+    Rule(lambda i: _flatpak(i, lambda f: f.remote_gpg_verify is None),
+         TrustLevel.UNVERIFIED,
+         _("The remote it came from is no longer configured, so nothing vouches for it.")),
+    Rule(lambda i: _flatpak(i, lambda f: f.from_bundle),
+         TrustLevel.UNVERIFIED,
+         _("Installed from a bundle file, not from a remote.")),
+    *(Rule(lambda i, keep=keep: _flatpak(i, keep), TrustLevel.LIKELY_SAFE, text)
+      for keep, text in SANDBOX_ESCAPES),
+    Rule(lambda i: _flatpak(i, lambda f: bool(f.end_of_life)),
+         TrustLevel.LIKELY_SAFE,
+         _("It has reached end of life and no longer gets updates.")),
 )
 
 _NO_RULE = Evidence(
