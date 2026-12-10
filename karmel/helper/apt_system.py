@@ -1,0 +1,138 @@
+"""What the helper does to the APT system, apart from reading it.
+
+AptSystem changes the real machine (python-apt commit, `apt-mark manual`) and runs
+only as root under pkexec. FixtureSystem, for tests, makes the same changes to a
+fixture APT root's files instead. Reading (simulate, installed names) is the same
+code for both: AptBackend on the system's root.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import apt
+import apt_pkg
+from apt.progress.base import InstallProgress
+
+from karmel.backends.apt import AptBackend
+
+APT_MARK = "/usr/bin/apt-mark"
+
+
+class LockBusy(Exception):
+    """Another program holds the package lock; nothing was changed."""
+
+
+class NotStarted(Exception):
+    """The removal did not start, so the packages were not touched."""
+
+
+def is_lock_error(error: Exception) -> bool:
+    text = str(error)
+    return "Could not get lock" in text or "held by process" in text
+
+
+class AptSystem:
+    """The real machine. Never constructed outside the helper running as root."""
+
+    def __init__(self, root: str | Path = "/"):
+        self.root = Path(root)
+
+    def probe_lock(self) -> None:
+        """Fail early, before anything changes, if the package lock is taken."""
+        apt_pkg.init()
+        try:
+            apt_pkg.pkgsystem_lock()
+            apt_pkg.pkgsystem_unlock()
+        except (apt_pkg.Error, apt.cache.LockFailedException) as error:
+            if is_lock_error(error):
+                raise LockBusy(str(error)) from None
+            raise
+
+    def mark_manual(self, names: list[str]) -> None:
+        """Persist "Explicitly Installed". python-apt has no call that saves it without
+        a commit, so use apt-mark, with an argument list (no shell) and validated names."""
+        subprocess.run([APT_MARK, "manual", *names], check=True, capture_output=True,
+                       timeout=120, stdin=subprocess.DEVNULL)
+
+    def marked_for_removal(self, name: str, purge: bool) -> tuple[apt.Cache, set[str]]:
+        """A fresh cache with name and everything it takes along marked for removal."""
+        real = str(self.root) == "/"
+        cache = apt.Cache() if real else apt.Cache(rootdir=str(self.root), memonly=True)
+        unused_before = {p.name for p in cache if p.is_installed and p.is_auto_removable}
+        AptBackend.removal_set(cache, name, purge, unused_before)
+        return cache, {p.name for p in cache.get_changes() if p.marked_delete}
+
+    def remove(self, name: str, purge: bool, expected: set[str],
+               progress: Callable[[int, int], None]) -> None:
+        """Remove exactly the previewed set. Raises NotStarted if the marks differ."""
+        cache, marked = self.marked_for_removal(name, purge)
+        if marked != expected:
+            raise NotStarted("The packages to remove changed while starting.")
+        try:
+            cache.commit(install_progress=_Progress(progress))
+        except (apt_pkg.Error, apt.cache.LockFailedException) as error:
+            if is_lock_error(error):
+                raise LockBusy(str(error)) from None
+            raise
+
+
+class _Progress(InstallProgress):
+    def __init__(self, progress: Callable[[int, int], None]):
+        super().__init__()
+        self._progress = progress
+
+    def status_change(self, pkg, percent, status):
+        self._progress(int(percent), 100)
+
+
+class FixtureSystem(AptSystem):
+    """Test mode: the same changes, made to a fixture root's dpkg status files.
+
+    "Remove" leaves the package in the configuration-files state, as dpkg does;
+    "Remove completely" deletes it. A file named LOCKED in the root plays a busy lock.
+    behaviour injects failures: "does-nothing" (a removal that never took effect) or
+    "stops-part-way" (removes the first package, then dies).
+    """
+
+    def __init__(self, root: str | Path, behaviour: str = ""):
+        super().__init__(root)
+        self._behaviour = behaviour
+
+    def probe_lock(self) -> None:
+        if (self.root / "LOCKED").exists():
+            raise LockBusy("Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1")
+
+    def mark_manual(self, names: list[str]) -> None:
+        path = self.root / "var/lib/apt/extended_states"
+        kept = [s for s in _stanzas(path) if _field(s, "Package") not in names]
+        path.write_text("".join(s + "\n\n" for s in kept))
+
+    def remove(self, name: str, purge: bool, expected: set[str],
+               progress: Callable[[int, int], None]) -> None:
+        if self._behaviour == "does-nothing":
+            return
+        path = self.root / "var/lib/dpkg/status"
+        if self._behaviour == "stops-part-way":
+            expected = {name}
+        out = []
+        for stanza in _stanzas(path):
+            if _field(stanza, "Package") not in expected:
+                out.append(stanza)
+            elif not purge:
+                out.append(stanza.replace("install ok installed", "deinstall ok config-files"))
+        path.write_text("".join(s + "\n\n" for s in out))
+        if self._behaviour == "stops-part-way":
+            raise RuntimeError("dpkg was interrupted")
+        progress(100, 100)
+
+
+def _stanzas(path: Path) -> list[str]:
+    return [s for s in path.read_text().split("\n\n") if s.strip()]
+
+
+def _field(stanza: str, key: str) -> str:
+    return next((line.split(": ", 1)[1] for line in stanza.splitlines()
+                 if line.startswith(key + ": ")), "")

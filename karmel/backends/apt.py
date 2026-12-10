@@ -47,6 +47,16 @@ class AptBackend(SourceBackend):
                 progress(done + 1, len(packages))
         return items
 
+    def installed_items(self, names) -> dict[str, InstalledItem]:
+        """The named packages that are installed right now, read fresh (the helper's own check)."""
+        rootdir = None if str(self._root) == "/" else str(self._root)
+        cache = apt.Cache(rootdir=rootdir, memonly=True)
+        initial = self._initial_packages()
+        return {
+            n: self._item(cache[n], initial)
+            for n in names if n in cache and cache[n].is_installed
+        }
+
     def _item(self, pkg: apt.Package, initial: set[str]) -> InstalledItem:
         listing = self._listing(pkg)
         desktops = self._desktop_files(listing)
@@ -143,14 +153,14 @@ class AptBackend(SourceBackend):
         leftover_config = [p for p in cache if p._pkg.current_state == apt_pkg.CURSTATE_CONFIG_FILES]
         step(2)
 
-        candidates = self._removal_set(cache, item.name, purge, unused_before)
+        candidates = self.removal_set(cache, item.name, purge, unused_before)
         orphan_names = {p.name for p in candidates[1]}
         cache.clear()
         step(3)
         kept = {n for n in keep if n in orphan_names}
         for name in kept:
             cache[name].mark_auto(False)
-        dependents, orphans = self._removal_set(cache, item.name, purge, unused_before)
+        dependents, orphans = self.removal_set(cache, item.name, purge, unused_before)
         freed = -cache.required_space
         step(4)
 
@@ -188,7 +198,7 @@ class AptBackend(SourceBackend):
         return tuple(CleanupEntry(f.name, f.stat().st_size) for f in sorted(archives.glob("*.deb")))
 
     @staticmethod
-    def _removal_set(cache, name, purge, unused_before):
+    def removal_set(cache, name, purge, unused_before):
         """Mark name for removal; return (dependents dragged along, orphans)."""
         try:
             with cache.actiongroup():
@@ -218,7 +228,7 @@ class AptBackend(SourceBackend):
             orphans += fresh
 
     def execute(self, item: InstalledItem):
-        raise NotImplementedError("APT execution arrives with the Removal ticket")
+        raise NotImplementedError("APT removal runs in the privileged helper (karmel/helper)")
 
 
 def _listed_files(listing: Path | None) -> list[str]:

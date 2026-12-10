@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>Karmel</vendor>
+  <vendor_url>https://github.com/basemnassar11/ubuntu-pm-karmel</vendor_url>
+  <icon_name>io.github.basemnassar11.Karmel</icon_name>
+
+  <action id="io.github.basemnassar11.Karmel.remove">
+    <description gettext-domain="karmel">Remove software</description>
+    <message gettext-domain="karmel">Authentication is required to remove software</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/karmel/karmel-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">remove</annotate>
+  </action>
+
+  <action id="io.github.basemnassar11.Karmel.cleanup">
+    <description gettext-domain="karmel">Clean up the system</description>
+    <message gettext-domain="karmel">Authentication is required to clean up unused software and files</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/karmel/karmel-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">cleanup</annotate>
+  </action>
+
+  <action id="io.github.basemnassar11.Karmel.reinstall">
+    <description gettext-domain="karmel">Reinstall software</description>
+    <message gettext-domain="karmel">Authentication is required to reinstall software</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/karmel/karmel-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">reinstall</annotate>
+  </action>
+
+  <action id="io.github.basemnassar11.Karmel.repair">
+    <description gettext-domain="karmel">Repair the package system</description>
+    <message gettext-domain="karmel">Authentication is required to repair the package system</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/karmel/karmel-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">repair</annotate>
+  </action>
+</policyconfig>
