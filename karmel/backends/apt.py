@@ -1,0 +1,105 @@
+"""APT Source backend, reading dpkg state through python-apt."""
+
+from __future__ import annotations
+
+import gzip
+from pathlib import Path
+
+import apt
+import apt_pkg
+
+from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
+from karmel.core.model import InstalledItem, Source
+
+
+class AptBackend(SourceBackend):
+    source = Source.APT
+
+    def __init__(self, root: str | Path = "/"):
+        # root is "/" on a real machine; tests pass a fixture APT root.
+        self._root = Path(root)
+
+    def is_available(self) -> bool:
+        return (self._root / "var/lib/dpkg/status").is_file()
+
+    def list_items(
+        self,
+        progress: ProgressFn | None = None,
+        cancelled: CancelledFn | None = None,
+    ) -> list[InstalledItem]:
+        rootdir = None if str(self._root) == "/" else str(self._root)
+        cache = apt.Cache(rootdir=rootdir, memonly=True)
+        packages = [p for p in cache if p.is_installed]
+        initial = self._initial_packages()
+        items = []
+        for done, pkg in enumerate(packages):
+            if cancelled and cancelled():
+                raise ScanCancelled
+            items.append(self._item(pkg, initial))
+            if progress:
+                progress(done + 1, len(packages))
+        return items
+
+    def _item(self, pkg: apt.Package, initial: set[str]) -> InstalledItem:
+        return InstalledItem(
+            name=pkg.name,  # arch suffix only for non-native architectures
+            version=pkg.installed.version,
+            source=Source.APT,
+            installed_size=pkg.installed.installed_size,
+            explicitly_installed=not pkg.is_auto_installed,
+            has_visible_launcher=self._has_visible_launcher(pkg),
+            in_os_install=pkg.name in initial,
+        )
+
+    def _initial_packages(self) -> set[str]:
+        """Names the OS installer left installed (its initial package status).
+
+        ponytail: a machine without this file (not set up by Ubuntu's installer)
+        counts nothing as OS-installed, so every explicit deb shows as an Application.
+        """
+        path = self._root / "var/log/installer/initial-status.gz"
+        if not path.is_file():
+            return set()
+        with gzip.open(path, "rt", errors="replace") as f:
+            stanzas = apt_pkg.TagFile(f)
+            return {
+                s["Package"] for s in stanzas
+                if s.get("Status", "").endswith(" installed")
+            }
+
+    def _has_visible_launcher(self, pkg: apt.Package) -> bool:
+        """True if the package installed a .desktop file that is not hidden."""
+        arch = pkg.installed.architecture
+        for list_name in (f"{pkg.shortname}:{arch}.list", f"{pkg.shortname}.list"):
+            listing = self._root / "var/lib/dpkg/info" / list_name
+            if listing.is_file():
+                break
+        else:
+            return False
+        for line in listing.read_text(errors="replace").splitlines():
+            if line.startswith("/usr/share/applications/") and line.endswith(".desktop"):
+                if _is_visible_launcher(self._root / line.lstrip("/")):
+                    return True
+        return False
+
+    def simulate(self, item: InstalledItem):
+        raise NotImplementedError("APT simulation arrives with the Preview ticket")
+
+    def execute(self, item: InstalledItem):
+        raise NotImplementedError("APT execution arrives with the Removal ticket")
+
+
+def _is_visible_launcher(desktop_file: Path) -> bool:
+    """A launcher is visible unless its [Desktop Entry] sets NoDisplay or Hidden."""
+    try:
+        text = desktop_file.read_text(errors="replace")
+    except OSError:
+        return False
+    in_entry = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            in_entry = line == "[Desktop Entry]"
+        elif in_entry and line.replace(" ", "").lower() in ("nodisplay=true", "hidden=true"):
+            return False
+    return True
