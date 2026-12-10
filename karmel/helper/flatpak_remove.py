@@ -18,8 +18,9 @@ from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_install
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.helper.channel import Channel
-from karmel.helper.main import TRASH_NOTE, UserSide, _cancelled, _finish, _step, _trash_user_data
-from karmel.helper.protocol import FLATPAK_STEPS, Exit, Plan, PlanRejected, StepResult
+from karmel.helper.left_behind_cleanup import flatpak_footprint
+from karmel.helper.main import TRASH_NOTE, UserSide, _cancelled, _finish, _step, _trash_user_data, run_left_behind
+from karmel.helper.protocol import FLATPAK_STEPS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryWriter
 from karmel.machine_facts import read_machine_facts
@@ -88,6 +89,9 @@ def remove_flatpak(plan: Plan, channel: Channel, history: HistoryWriter, user: U
     steps = [StepResult.from_dict(d) for d in done["steps"]]
     for result in steps:  # the Removal is done whatever its Cleanup Steps did
         _step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
+    if LEFT_BEHIND_STEP in plan.steps:
+        steps.append(run_left_behind(plan, flatpak_footprint(app_id, user.home), test_root or Path("/"),
+                                     user, channel, history))
     trashed, failed = _trash_user_data(user_data, user, channel, history)
     total = max(done["space_freed"] + sum(r.space_freed for r in steps), 0)
     history.finish("done", space_freed=total)

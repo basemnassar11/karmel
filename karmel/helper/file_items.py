@@ -28,8 +28,9 @@ from karmel.backends.manual import ManualInstallBackend, package_owned
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import FileFacts, FileRemoval, InstalledItem, RemovalMode, Simulation, Source
 from karmel.helper.channel import Channel
+from karmel.helper.left_behind_cleanup import file_footprint
 from karmel.helper.privdrop import run_as_user
-from karmel.helper.protocol import Exit, Plan, PlanRejected
+from karmel.helper.protocol import LEFT_BEHIND_STEP, Exit, Plan, PlanRejected
 from karmel.helper.user_files import UnsafePath, check_leftover_path, check_on_disk, trash_paths
 from karmel.history import HistoryWriter
 
@@ -152,7 +153,7 @@ def refresh_caches(removed: list[Path], planner: FilePlanner, tools: Path) -> st
 
 def remove_files(plan: Plan, channel: Channel, history: HistoryWriter, user, root: Path, tools: Path) -> Exit:
     from karmel.helper.main import (  # here, not at the top: main imports this module
-        TRASH_NOTE, _cancelled, _finish, _step, _trash_user_data)
+        TRASH_NOTE, _cancelled, _finish, _step, _trash_user_data, run_left_behind)
 
     channel.emit("phase", phase="preparing", cancellable=True)
     home = user.home
@@ -209,12 +210,16 @@ def remove_files(plan: Plan, channel: Channel, history: HistoryWriter, user, roo
             failed.append({"path": str(path), "reason": reason})
 
     cache = _refresh_everywhere(gone, home, planner, tools, user, channel, history)
+    steps = []
+    if LEFT_BEHIND_STEP in plan.steps:
+        footprint = file_footprint(main, (path.stem for path in cleanup))
+        steps.append(run_left_behind(plan, footprint, root, user, channel, history))
     leftover_trashed, leftover_failed = _trash_user_data(user_data, user, channel, history)
     history.finish("done", space_freed=freed)
     return _finish(
         channel, Exit.OK, "done", "Removed.", removed=[_item(plan.source, main).name], space_freed=freed,
         trashed=leftover_trashed, user_data_failed=leftover_failed, files_trashed=trashed,
-        files_deleted=deleted, files_failed=failed, caches_refreshed=cache == "",
+        files_deleted=deleted, files_failed=failed, caches_refreshed=cache == "", steps=[r.to_dict() for r in steps],
         trash_note=TRASH_NOTE if trashed or leftover_trashed else "")
 
 

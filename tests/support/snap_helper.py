@@ -11,14 +11,16 @@ from karmel.helper.protocol import Plan, plan_from_preview
 from tests.support.helper_run import HelperResult, plan_json, run_helper
 
 
-def snap_plan(snapd, name, mode=RemovalMode.REMOVE, unticked=()) -> Plan:
-    """The plan the window would send for this snap: made from a real Preview of the fake."""
+def snap_plan(snapd, name, mode=RemovalMode.REMOVE, unticked=(), system_root=None, home=None) -> Plan:
+    """The plan the window would send for this snap: made from a real Preview of the fake.
+    system_root and home: also scan them for Left-behind Entries, as the window does."""
     backend = SnapBackend(snapd.start().socket)
     item = next(i for i in backend.list_items() if i.name == name)
-    preview = plan_removal(backend, item, mode, machine=MachineFacts())
+    scan = {"system_root": system_root, "home": home, "inventory": backend.list_items()} if system_root else {}
+    preview = plan_removal(backend, item, mode, machine=MachineFacts(), **scan)
     return plan_from_preview(preview, ticked_steps=[st.kind for st in preview.cleanup_steps if st.kind not in unticked])
 
 
-def run_snap_helper(root, snapd, plan: Plan | dict, **kw) -> HelperResult:
-    env = {"KARMEL_HELPER_TEST_SNAPD": str(snapd.socket)}
+def run_snap_helper(root, snapd, plan: Plan | dict, env=None, **kw) -> HelperResult:
+    env = {"KARMEL_HELPER_TEST_SNAPD": str(snapd.socket), **(env or {})}
     return run_helper(root, "remove", stdin=plan_json(plan), env=env, **kw)

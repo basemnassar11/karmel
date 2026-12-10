@@ -165,7 +165,7 @@ def test_a_step_with_nothing_to_clean_is_done_and_empty(apt_root):
 # -- the plan's steps are validated like everything else on stdin ------------------------
 
 @pytest.mark.parametrize("steps", [
-    "package_cache", ["left_behind"], ["package_cache", "package_cache"], [3], ["rm -rf /"], None,
+    "package_cache", ["unused_runtimes"], ["package_cache", "package_cache"], [3], ["rm -rf /"], None,
 ])
 def test_a_plan_naming_a_step_the_helper_does_not_know_is_refused(root, steps):
     before = state(root)
@@ -184,7 +184,7 @@ def test_a_plan_without_the_steps_field_is_refused(root):
 
 
 def test_the_window_sends_only_the_steps_it_can_name_in_order(root):
-    plan = preview_plan(root, "app", steps=(CleanupKind.PACKAGE_CACHE, CleanupKind.LEFT_BEHIND,
+    plan = preview_plan(root, "app", steps=(CleanupKind.PACKAGE_CACHE, CleanupKind.UNUSED_RUNTIMES,
                                             CleanupKind.UNUSED_PACKAGES))
 
     assert plan.steps == ("unused_packages", "package_cache")
