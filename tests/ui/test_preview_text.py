@@ -1,5 +1,7 @@
-from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
-from karmel.ui.preview_text import confirm_text, space_text
+from dataclasses import replace
+
+from karmel.core.model import InstalledItem, Preview, ProtectedHit, RemovalMode, Source
+from karmel.ui.preview_text import confirm_text, refusal_lines, space_text
 
 
 def item(name):
@@ -30,3 +32,19 @@ def test_confirm_button_for_a_single_item():
 
 def test_space_freed_is_shown_as_an_estimate():
     assert space_text(preview(freed=400 * 1024)) == "About 409.6 kB will be freed"
+
+
+def test_a_refused_removal_cannot_be_confirmed_and_says_why():
+    refused = replace(preview(), protected_hits=(
+        ProtectedHit(item("sudo"), ("It lets administrators run commands.",)),
+    ))
+
+    text = confirm_text(refused)
+
+    assert text.sensitive is False
+    assert text.reason == "Karmel will not remove this: the computer needs something it would take."
+    assert refusal_lines(refused) == ["sudo: It lets administrators run commands."]
+
+
+def test_a_removal_that_is_not_refused_has_no_refusal_lines():
+    assert refusal_lines(preview()) == []

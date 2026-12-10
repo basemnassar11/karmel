@@ -133,6 +133,9 @@ class InstalledItem:
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
     file_facts: FileFacts | None = None  # AppImage and Manual Install only
     flatpak: FlatpakFacts | None = None  # set for Flatpak items only
+    # APT facts for the Protected Item rules.
+    apt_essential: bool = False  # dpkg's Essential field
+    apt_priority: str = ""  # required, important, standard, optional, extra
 
 
 class RemovalMode(enum.Enum):
@@ -161,8 +164,20 @@ class Simulation:
 
 
 @dataclass(frozen=True)
+class ProtectedHit:
+    """A Protected Item in a removal set, with a plain-language reason for each rule that fired."""
+
+    item: InstalledItem
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Preview:
-    """The simulated result of a Removal, shown before anything changes."""
+    """The simulated result of a Removal, shown before anything changes.
+
+    protected_hits: Protected Items the Removal would take; any hit refuses it.
+    warnings: plain-language cautions the user reads before confirming.
+    """
 
     item: InstalledItem
     mode: RemovalMode
@@ -170,6 +185,12 @@ class Preview:
     kept_dependencies: tuple[InstalledItem, ...]
     dependent_items: tuple[InstalledItem, ...]
     space_freed: int
+    protected_hits: tuple[ProtectedHit, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def refused(self) -> bool:
+        return bool(self.protected_hits)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:

@@ -7,8 +7,9 @@ from gi.repository import Adw, GLib, Gtk
 from karmel.backends.base import SourceBackend
 from karmel.core.model import InstalledItem, Preview, RemovalMode
 from karmel.i18n import _
+from karmel.machine_facts import read_machine_facts
 from karmel.ui.preview_text import (
-    DEPENDENTS_HEADING, ORPHANS_HEADING, confirm_text, space_text,
+    DEPENDENTS_HEADING, ORPHANS_HEADING, confirm_text, refusal_lines, space_text,
 )
 from karmel.ui.preview_worker import PreviewWorker
 
@@ -18,6 +19,7 @@ class PreviewDialog(Adw.Dialog):
         super().__init__(title=item.name, content_width=480, content_height=560)
         self._backend = backend
         self._item = item
+        self._machine = read_machine_facts()
         self._mode = RemovalMode.REMOVE
         self._keep: set[str] = set()  # unticked Orphaned Dependencies
         self._worker: PreviewWorker | None = None
@@ -92,7 +94,7 @@ class PreviewDialog(Adw.Dialog):
         self._progress.set_fraction(0)
         self._stack.set_visible_child_name("working")
         worker = PreviewWorker(
-            self._backend, self._item, self._mode, frozenset(self._keep),
+            self._backend, self._item, self._mode, frozenset(self._keep), self._machine,
             on_progress=lambda d, t: self._current(worker) and self._progress.set_fraction(d / t),
             on_done=lambda p: self._current(worker) and self._show(p),
             on_cancelled=lambda: None,
@@ -126,6 +128,8 @@ class PreviewDialog(Adw.Dialog):
 
     def _show(self, preview: Preview) -> None:
         self._clear_groups()
+        self._add_notes(_("Karmel will not remove this"), refusal_lines(preview))
+        self._add_notes(_("Please note"), list(preview.warnings))
         ticked = [(i, True) for i in preview.orphaned_dependencies]
         unticked = [(i, False) for i in preview.kept_dependencies]
         self._add_group(ORPHANS_HEADING, sorted(ticked + unticked, key=lambda t: t[0].name), tickable=True)
@@ -141,6 +145,16 @@ class PreviewDialog(Adw.Dialog):
         for group in self._shown:
             self._groups.remove(group)
         self._shown = []
+
+    def _add_notes(self, title: str, lines: list[str]) -> None:
+        if not lines:
+            return
+        group = Adw.PreferencesGroup(title=title)
+        for line in lines:
+            row = Adw.ActionRow(title=GLib.markup_escape_text(line), title_lines=0)
+            group.add(row)
+        self._groups.add(group)
+        self._shown.append(group)
 
     def _add_group(self, title: str, rows: list, *, tickable: bool) -> None:
         if not rows:
