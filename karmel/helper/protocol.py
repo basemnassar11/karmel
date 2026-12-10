@@ -45,7 +45,9 @@ class Exit(enum.IntEnum):
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]{1,127}(:[a-z0-9\-]{1,32})?")
 FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint"}
-_OPTIONAL_KEYS = {"user_data"}  # absent means none
+_OPTIONAL_KEYS = {"user_data", "per_user"}  # user_data absent means none; per_user is for Flatpak only
+# A Flatpak ref: app/<id>/<arch>/<branch> or runtime/<name>/<arch>/<branch>; no slash, space or leading dash in a part.
+REF_RE = re.compile(r"(app|runtime)/[A-Za-z0-9][A-Za-z0-9_.\-]{0,254}/[A-Za-z0-9_\-]{1,32}/[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}")
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -62,9 +64,12 @@ class Plan:
     mark_explicit: tuple[str, ...]
     fingerprint: str
     user_data: tuple[str, ...] = ()  # ticked Leftover User Data folders, moved to the Trash
+    per_user: bool = False  # Flatpak only: the item lives in the user installation
 
     def to_dict(self) -> dict:
         extra = {"user_data": list(self.user_data)} if self.user_data else {}
+        if self.source == "flatpak":
+            extra["per_user"] = self.per_user
         return {
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),
@@ -78,8 +83,14 @@ class Plan:
 def plan_from_preview(preview: Preview, user_data: Iterable[Path] = ()) -> Plan:
     """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint,
     and the Leftover User Data the user left ticked (none by default: never silent)."""
+    if preview.item.source is Source.FLATPAK:
+        facts = preview.item.flatpak
+        return Plan(
+            action="remove", source="flatpak", mode=preview.mode, items=(facts.ref,), mark_explicit=(),
+            fingerprint=fingerprint(preview.item, preview.mode, preview),
+            user_data=tuple(str(p) for p in user_data), per_user=facts.per_user)
     if preview.item.source is not Source.APT:
-        raise ValueError("only APT Removals reach the helper in this version")
+        raise ValueError("only APT and Flatpak Removals reach the helper in this version")
     return Plan(
         action="remove", source="apt", mode=preview.mode, items=(preview.item.name,),
         mark_explicit=preview.mark_explicit,
@@ -108,11 +119,15 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected("The plan does not match the action that was approved.")
     if action not in IMPLEMENTED:
         raise PlanRejected(f"The action {action!r} is not available in this version.")
-    if data["source"] != "apt":
-        raise PlanRejected("Only APT packages can be removed in this version.")
+    if data["source"] not in ("apt", "flatpak"):
+        raise PlanRejected("Only APT packages and Flatpaks can be removed in this version.")
     mode = _MODES.get(data["mode"]) if isinstance(data["mode"], str) else None
     if mode is None:
         raise PlanRejected("The removal mode is not one of the known modes.")
+    if data["source"] == "flatpak":
+        return _flatpak_plan(data, action, mode)
+    if "per_user" in data:
+        raise PlanRejected("Only a Flatpak plan says which installation it is for.")
     if action == "repair":
         if data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != [] or "user_data" in data:
             raise PlanRejected("A repair names no items.")
@@ -124,6 +139,19 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     if items[0] in kept:
         raise PlanRejected("The item being removed cannot also be kept.")
     return Plan(action, "apt", mode, items, kept, _fingerprint(data), _user_data(data.get("user_data", [])))
+
+
+def _flatpak_plan(data: dict, action: str, mode: RemovalMode) -> Plan:
+    """A Flatpak Removal: one ref, whether it is in the user installation, no kept dependencies."""
+    refs = data["items"]
+    if action != "remove" or not isinstance(refs, list) or len(refs) != 1 or data["mark_explicit"] != []:
+        raise PlanRejected("A Flatpak removal names exactly one ref and keeps nothing.")
+    if not isinstance(refs[0], str) or not REF_RE.fullmatch(refs[0]):
+        raise PlanRejected("The plan's items contains something that is not a Flatpak ref.")
+    if type(data.get("per_user")) is not bool:
+        raise PlanRejected("The plan does not say which Flatpak installation it is for.")
+    return Plan(action, "flatpak", mode, (refs[0],), (), _fingerprint(data),
+                _user_data(data.get("user_data", [])), data["per_user"])
 
 
 def _fingerprint(data: dict) -> str:

@@ -1,8 +1,11 @@
-"""Fakes shaped like the libflatpak GObject objects the Flatpak backend reads."""
+"""Fakes shaped like the libflatpak GObject objects the Flatpak backend reads and changes."""
 
 from __future__ import annotations
 
 import configparser
+import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 from gi.repository import GLib
@@ -49,6 +52,11 @@ class FakeRef:
     def load_metadata(self): return GLib.Bytes.new(self._metadata.encode())
     def format_ref(self): return f"{self._kind}/{self._name}/x86_64/{self._branch}"
 
+    def spec(self) -> dict:
+        """What FakeRef(**spec) needs to rebuild this ref (the helper tests' state file)."""
+        return {"kind": self._kind, "name": self._name, "branch": self._branch,
+                "origin": self._origin, "size": self._size, "metadata": self._metadata}
+
 
 class FakeRemote:
     def __init__(self, gpg_verify=True, url="https://dl.flathub.org/repo/"):
@@ -82,27 +90,131 @@ class FakeInstallation:
         used = set()
         for r in left:
             if r.get_kind().value_nick == "app":
-                used |= _needs(r)
-        for r in left:  # extensions of a used ref are used
-            if r.format_ref() in used:
-                continue
-            if _needs(r) & used:
-                used.add(r.format_ref())
+                used |= _needs(r) | {r.format_ref()}
+        while grown := _related(left, used) - used:  # extensions of used refs are used
+            used |= grown
         return [r for r in left if r.get_kind().value_nick != "app" and r.format_ref() not in used]
 
     def list_unused_refs(self, arch=None, cancellable=None):
         return self.list_unused_refs_with_options(arch, None, None, cancellable)
 
+    def list_installed_related_refs_sync(self, remote_name, ref, cancellable=None):
+        """Installed refs related to `ref`, as libflatpak finds them from the deployed metadata."""
+        found = _related(self._refs, {ref})
+        return [r for r in self._refs if r.format_ref() in found]
+
     def get_path(self):
         return SimpleNamespace(get_path=lambda: str(self._path) if self._path else None)
 
 
-def _needs(ref) -> set[str]:
-    """The refs a fake ref's metadata names: runtime, sdk, extended ref."""
+class FakeTransaction:
+    """Shaped like Flatpak.Transaction for uninstalls. `ready` is asked before anything
+    changes; then the refs go (with include-unused, the ones nothing uses afterwards too).
+
+    Set `fail_on` to a ref to make removing it fail, as libflatpak would.
+    """
+
+    def __init__(self, installation, on_run=None, fail_on=None):
+        self._inst, self._handlers, self._on_run = installation, {}, on_run
+        self._refs, self._unused, self.fail_on = [], False, fail_on
+        self.operations = []
+
+    def set_no_interaction(self, value): pass
+    def set_include_unused_uninstall_ops(self, value): self._unused = value
+    def connect(self, signal, handler): self._handlers[signal] = handler
+    def get_operations(self): return self.operations
+    def add_uninstall(self, ref): self._refs.append(ref)
+
+    def run(self, cancellable=None):
+        refs = list(self._refs)
+        if self._unused:
+            options = GLib.Variant("a{sv}", {"exclude-refs": GLib.Variant("as", refs)})
+            refs += [r.format_ref() for r in self._inst.list_unused_refs_with_options(None, None, options)]
+        self.operations = [FakeOperation(r) for r in refs]
+        if not self._handlers["ready"](self):
+            raise GLib.Error("Transaction aborted")
+        for ref in refs:
+            if ref == self.fail_on:
+                error = GLib.Error(f"Could not remove {ref}")
+                self._handlers["operation-error"](self, FakeOperation(ref), error, 0)
+                raise error
+            self._inst._refs = [r for r in self._inst._refs if r.format_ref() != ref]
+            self._handlers["operation-done"](self, FakeOperation(ref), "", 0)
+            if self._on_run:
+                self._on_run(self._inst, ref)
+
+
+class FakeOperation:
+    def __init__(self, ref): self._ref = ref
+    def get_ref(self): return self._ref
+    def get_operation_type(self): return SimpleNamespace(value_nick="uninstall")
+
+
+def _meta(ref) -> configparser.ConfigParser:
     meta = configparser.ConfigParser(interpolation=None)
     meta.read_string(ref._metadata)
+    return meta
+
+
+def _needs(ref) -> set[str]:
+    """The refs a fake ref's metadata names: runtime and sdk (an app), or the ref it extends."""
+    meta = _meta(ref)
     found = {f"runtime/{meta['Application'][k]}" for k in ("runtime", "sdk")
              if meta.has_option("Application", k)}
     if meta.has_option("ExtensionOf", "ref"):
         found.add(meta["ExtensionOf"]["ref"])
     return found
+
+
+def _related(refs, wanted: set[str]) -> set[str]:
+    """Installed refs related to any ref in `wanted`, as libflatpak finds them: the ones a
+    wanted ref's "[Extension NAME]" groups name (NAME itself, or NAME.<anything> with
+    subdirectories), and extensions that name a wanted ref as their parent. The first kind
+    works with the parent's own parent not installed: that is how GL extensions reach a GNOME app.
+    """
+    found = set()
+    for ref in refs:
+        if ref.format_ref() in wanted:
+            continue
+        for owner in (r for r in refs if r.format_ref() in wanted):
+            for group in _meta(owner).sections():
+                name = group.removeprefix("Extension ") if group.startswith("Extension ") else None
+                if name and (ref.get_name() == name or ref.get_name().startswith(name + ".")):
+                    found.add(ref.format_ref())
+        if _meta(ref).has_option("ExtensionOf", "ref") and _needs(ref) & wanted:
+            found.add(ref.format_ref())
+    return found
+
+
+def state_providers(state_file):
+    """(installations, transactions) for the helper subprocess in test mode.
+
+    `state_file` is JSON: {"installations": [{"per_user": bool, "refs": [FakeRef.spec(), ...]}],
+    "fail_on": ref?}. Transactions rewrite it, so the test sees what changed, and append to its
+    "log" what each removal ran as (folder, FLATPAK_USER_DIR), which tells a root-side removal
+    from one made by the child that dropped to the user.
+    """
+    path = Path(state_file)
+
+    def installations():
+        data = json.loads(path.read_text())
+        found = []
+        for index, spec in enumerate(data["installations"]):
+            inst = FakeInstallation([FakeRef(**r) for r in spec["refs"]], {"flathub": FakeRemote()},
+                                    per_user=spec["per_user"])
+            inst.index = index
+            found.append(inst)
+        return found
+
+    def transactions(inst):
+        def record(inst, ref):
+            data = json.loads(path.read_text())
+            data["installations"][inst.index]["refs"] = [r.spec() for r in inst._refs]
+            data.setdefault("log", []).append({
+                "installation": "user" if inst.get_is_user() else "system", "removed": ref,
+                "cwd": os.getcwd(), "flatpak_user_dir": os.environ.get("FLATPAK_USER_DIR")})
+            path.write_text(json.dumps(data))
+
+        return FakeTransaction(inst, record, json.loads(path.read_text()).get("fail_on"))
+
+    return installations, transactions

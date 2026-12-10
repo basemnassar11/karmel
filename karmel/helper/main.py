@@ -118,7 +118,11 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
         return repair(plan, system, channel, history)
     user = pwd.getpwuid(mode.uid)
     home = Path(environ[TEST_HOME_VAR]) if mode.test_root and TEST_HOME_VAR in environ else Path(user.pw_dir)
-    return _remove(plan, system, channel, history, UserSide(mode.uid, user.pw_name, home))
+    side = UserSide(mode.uid, user.pw_name, home)
+    if plan.source == "flatpak":
+        from karmel.helper.flatpak_remove import remove_flatpak  # here, not at the top: it uses this module's helpers
+        return remove_flatpak(plan, channel, history, side, mode.test_root, environ)
+    return _remove(plan, system, channel, history, side)
 
 
 def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWriter,

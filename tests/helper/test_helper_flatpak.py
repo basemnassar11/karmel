@@ -1,0 +1,206 @@
+"""Seam 2: a Flatpak Removal through the helper's process boundary.
+
+The helper runs unprivileged in test mode with fake libflatpak objects whose state is a JSON
+file (tests/support/fake_flatpak.py). The fake logs, per removal, the folder and FLATPAK_USER_DIR
+it ran with, which tells a removal made in the root helper from one made by the child that
+dropped to the user. Nothing here touches a real Flatpak installation.
+"""
+
+import json
+
+import pytest
+
+from karmel.backends.flatpak import FlatpakBackend
+from karmel.core.model import RemovalMode
+from karmel.core.planning import plan_removal
+from karmel.core.protected import MachineFacts
+from karmel.helper.protocol import Exit, plan_from_preview
+from karmel.history import read_history
+from tests.support.fake_flatpak import RUNTIME_METADATA, FakeRef, state_providers
+from tests.support.helper_run import REPO, plan_json, run_helper
+
+PLATFORM = "org.freedesktop.Platform"
+
+
+def app(name, runtime=PLATFORM):
+    return FakeRef(name=name, metadata=f"[Application]\nname={name}\nruntime={runtime}/x86_64/24.08\n")
+
+
+def runtime(name=PLATFORM):
+    return FakeRef(kind="runtime", name=name, branch="24.08", metadata=RUNTIME_METADATA)
+
+
+class Machine:
+    """A state file with a system and a user installation, and the helper run against it."""
+
+    def __init__(self, tmp_path, apt_root, system=(), user=()):
+        self.root = apt_root.build()
+        self.file = tmp_path / "flatpak-state.json"
+        self.file.write_text(json.dumps({"installations": [
+            {"per_user": False, "refs": [r.spec() for r in system]},
+            {"per_user": True, "refs": [r.spec() for r in user]}]}))
+
+    def state(self) -> dict:
+        return json.loads(self.file.read_text())
+
+    def refs(self, per_user: bool) -> list[str]:
+        spec = self.state()["installations"][int(per_user)]["refs"]
+        return sorted(f"{r['kind']}/{r['name']}/x86_64/{r['branch']}" for r in spec)
+
+    def plan(self, name, per_user=False, user_data=()):
+        """The plan the window would send: made from a real Preview over the same fake state."""
+        installations, transactions = state_providers(self.file)
+        backend = FlatpakBackend(installations, transactions)
+        item = next(i for i in backend.list_items() if i.name == name and i.flatpak.per_user == per_user)
+        preview = plan_removal(backend, item, RemovalMode.REMOVE, machine=MachineFacts(),
+                               inventory=backend.list_items())
+        return plan_from_preview(preview, user_data)
+
+    def run(self, plan, home=None, **kw):
+        env = {"KARMEL_HELPER_TEST_FLATPAK": str(self.file), **kw.pop("env", {})}
+        if home:
+            env |= {"KARMEL_HELPER_TEST_HOME": str(home), "HOME": str(home),
+                    "XDG_DATA_HOME": str(home / ".local/share")}
+        return run_helper(self.root, "remove", stdin=plan_json(plan), env=env, **kw)
+
+
+@pytest.fixture
+def machine(tmp_path, apt_root):
+    return Machine(tmp_path, apt_root,
+                   system=[app("a.Sys"), app("a.Shared"), runtime(), runtime("org.gnome.Platform")],
+                   user=[app("a.Usr"), runtime()])
+
+
+def test_a_system_app_and_its_unused_runtime_are_removed_in_the_root_helper(machine):
+    result = machine.run(machine.plan("a.Sys"))
+
+    assert result.code == Exit.OK and result.result["status"] == "done"
+    assert sorted(result.result["removed"]) == ["a.Sys", "org.gnome.Platform"]
+    assert machine.refs(False) == ["app/a.Shared/x86_64/stable", f"runtime/{PLATFORM}/x86_64/24.08"]
+    assert machine.refs(True) == ["app/a.Usr/x86_64/stable", f"runtime/{PLATFORM}/x86_64/24.08"]  # untouched
+    log = machine.state()["log"]
+    assert {e["installation"] for e in log} == {"system"}
+    assert {e["cwd"] for e in log} == {str(REPO)} and {e["flatpak_user_dir"] for e in log} == {None}
+
+
+def test_a_user_app_is_removed_by_the_child_that_dropped_to_the_user(machine, user_home):
+    result = machine.run(machine.plan("a.Usr", per_user=True), home=user_home)
+
+    assert result.code == Exit.OK and result.result["status"] == "done"
+    assert sorted(result.result["removed"]) == ["a.Usr", PLATFORM]
+    assert machine.refs(True) == []
+    assert len(machine.refs(False)) == 4  # the system installation is untouched
+    log = machine.state()["log"]
+    assert {e["installation"] for e in log} == {"user"}
+    # the child is in the user's home with the user's installation, not the helper's folder
+    assert {e["cwd"] for e in log} == {str(user_home)}
+    assert {e["flatpak_user_dir"] for e in log} == {str(user_home / ".local/share/flatpak")}
+
+
+def test_ticked_leftover_user_data_of_a_flatpak_is_trashed_after_the_removal(machine, user_home):
+    (user_home / ".var/app/a.Usr/config").mkdir(parents=True)
+    (user_home / ".var/app/a.Usr/config/x").write_text("mine")
+
+    result = machine.run(machine.plan("a.Usr", True, user_data=[user_home / ".var/app/a.Usr"]), home=user_home)
+
+    assert result.code == Exit.OK and result.result["trashed"] == [str(user_home / ".var/app/a.Usr")]
+    assert not (user_home / ".var/app/a.Usr").exists()
+    assert (user_home / ".local/share/Trash/files/a.Usr/config/x").exists()
+
+
+def test_a_folder_of_another_app_is_refused_before_anything_is_removed(machine, user_home):
+    (user_home / ".var/app/a.Other").mkdir(parents=True)
+
+    result = machine.run(machine.plan("a.Usr", True, user_data=[user_home / ".var/app/a.Other"]), home=user_home)
+
+    assert result.code == Exit.REFUSED
+    assert len(machine.refs(True)) == 2 and (user_home / ".var/app/a.Other").exists()
+
+
+def test_a_runtime_an_app_still_uses_is_refused_and_nothing_is_uninstalled(machine):
+    plan = machine.plan(PLATFORM)  # the Preview would refuse it; the helper must say no on its own
+
+    result = machine.run(plan)
+
+    assert result.code == Exit.REFUSED
+    assert "a.Sys" in result.result["message"] and "a.Shared" in result.result["message"]
+    assert len(machine.refs(False)) == 4 and "log" not in machine.state()
+
+
+def test_an_extension_in_use_through_a_runtime_that_is_not_installed_is_refused(tmp_path, apt_root):
+    gnome = FakeRef(kind="runtime", name="org.gnome.Platform", branch="47",
+                    metadata=f"[Runtime]\nname=g\n\n[Extension {PLATFORM}.GL]\nsubdirectories=true\n")
+    gl = FakeRef(kind="runtime", name=f"{PLATFORM}.GL.default", branch="24.08",
+                 metadata=f"[Runtime]\nname=gl\n\n[ExtensionOf]\nref=runtime/{PLATFORM}/x86_64/24.08\n")
+    gnome_app = FakeRef(name="a.Gnome", metadata="[Application]\nname=a.Gnome\nruntime=org.gnome.Platform/x86_64/47\n")
+    machine = Machine(tmp_path, apt_root, system=[gnome_app, gnome, gl])
+
+    result = machine.run(machine.plan(f"{PLATFORM}.GL.default"))
+
+    assert result.code == Exit.REFUSED and "a.Gnome" in result.result["message"]
+    assert len(machine.refs(False)) == 3
+
+
+def test_a_system_change_since_the_preview_changes_nothing(machine):
+    plan = machine.plan("a.Sys")
+    state = machine.state()
+    state["installations"][0]["refs"].append(app("a.New", "org.gnome.Platform").spec())  # a runtime is now used
+    machine.file.write_text(json.dumps(state))
+
+    result = machine.run(plan)
+
+    assert result.code == Exit.NOTHING_CHANGED and result.result["status"] == "changed"
+    assert "log" not in machine.state()
+
+
+def test_a_removal_that_stops_part_way_says_what_is_left_and_is_interrupted(machine):
+    state = machine.state()
+    state["fail_on"] = "runtime/org.gnome.Platform/x86_64/24.08"
+    machine.file.write_text(json.dumps(state))
+
+    result = machine.run(machine.plan("a.Sys"))
+
+    assert result.code == Exit.INTERRUPTED and result.result["status"] == "interrupted"
+    assert "Partly removed. Still installed: org.gnome.Platform." in result.result["state"]
+    (entry,) = read_history(machine.root / "var/lib/karmel/history.jsonl")
+    assert [(s.name, s.outcome) for s in entry.steps] == [("remove", "done"), ("unused_runtimes", "failed")]
+    assert entry.status == "interrupted"
+
+
+def test_the_history_records_a_flatpak_removal(machine):
+    machine.run(machine.plan("a.Sys"))
+
+    (entry,) = read_history(machine.root / "var/lib/karmel/history.jsonl")
+    assert entry.kind == "remove" and entry.items == ("app/a.Sys/x86_64/stable",) and entry.status == "done"
+    assert [(s.name, s.outcome) for s in entry.steps] == [("remove", "done"), ("unused_runtimes", "done")]
+
+
+def test_karmel_itself_is_never_removed(tmp_path, apt_root):
+    karmel = FakeRef(name="io.github.basemnassar11.Karmel", metadata=app("x").spec()["metadata"])
+    machine = Machine(tmp_path, apt_root, system=[karmel, runtime()])
+
+    result = machine.run(machine.plan("io.github.basemnassar11.Karmel"))
+
+    assert result.code == Exit.REFUSED and "log" not in machine.state()
+    assert "needs" in result.result["message"]
+
+
+@pytest.mark.parametrize("change", [
+    {"items": ["app/a.Sys/x86_64/stable;rm"]},  # not a ref
+    {"items": ["app/a.Sys/x86_64/stable", "app/a.Usr/x86_64/stable"]},  # two
+    {"items": ["--help"]},
+    {"per_user": "yes"},
+    {"mark_explicit": ["libfoo"]},
+])
+def test_a_malformed_flatpak_plan_is_refused(machine, change):
+    plan = machine.plan("a.Sys").to_dict() | change
+
+    result = machine.run(plan)
+
+    assert result.code == Exit.REFUSED and "log" not in machine.state()
+
+
+def test_an_apt_plan_cannot_claim_to_be_per_user(machine):
+    plan = machine.plan("a.Sys").to_dict() | {"source": "apt", "items": ["libfoo"]}
+
+    assert machine.run(plan).code == Exit.REFUSED
