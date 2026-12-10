@@ -26,12 +26,25 @@ from karmel.core.model import RemovalMode
 from karmel.core.protected import MachineFacts
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.channel import Channel
+from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import ACTIONS, Exit, Plan, PlanRejected, parse_plan
+from karmel.helper.user_files import UnsafePath, check_leftover_path, trash_paths
 from karmel.history import HistoryUser, HistoryWriter, history_path
 from karmel.machine_facts import read_machine_facts
 
 TEST_ROOT_VAR = "KARMEL_HELPER_TEST_ROOT"
+TEST_HOME_VAR = "KARMEL_HELPER_TEST_HOME"  # test mode only: a fake home folder
+TRASH_NOTE = "moved to Trash; empty Trash to free it"
 _UID_RE = re.compile(r"[0-9]{1,9}")
+
+
+@dataclass(frozen=True)
+class UserSide:
+    """The invoking user, for per-user work (never root, never the environment's HOME)."""
+
+    uid: int
+    name: str
+    home: Path
 
 
 @dataclass(frozen=True)
@@ -103,10 +116,13 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
     if plan.action == "repair":
         from karmel.helper.repair import repair  # here, not at the top: it uses this module's helpers
         return repair(plan, system, channel, history)
-    return _remove(plan, system, channel, history)
+    user = pwd.getpwuid(mode.uid)
+    home = Path(environ[TEST_HOME_VAR]) if mode.test_root and TEST_HOME_VAR in environ else Path(user.pw_dir)
+    return _remove(plan, system, channel, history, UserSide(mode.uid, user.pw_name, home))
 
 
-def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWriter) -> Exit:
+def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWriter,
+            user: UserSide) -> Exit:
     backend = AptBackend(system.root)
     name = plan.items[0]
     channel.emit("phase", phase="preparing", cancellable=True)
@@ -116,6 +132,12 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
     for wanted in (name, *plan.mark_explicit):
         if wanted not in installed:
             raise PlanRejected(f"{wanted} is not installed.")
+    item = installed[name]
+    names = {item.name, *item.launcher_ids, *item.wm_classes}
+    try:  # text only: the helper reads nothing in the user's home as root
+        user_data = [check_leftover_path(text, user.home, names) for text in plan.user_data]
+    except UnsafePath as error:
+        raise PlanRejected(str(error)) from None
     if channel.cancel_requested():
         return _cancelled(channel, history)
 
@@ -190,16 +212,37 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
         history.finish("failed", f"{reason} {state}", freed)
         return _finish(channel, Exit.FAILED, "failed", reason, state=state)
     _step(channel, history, "remove", "done", freed)
+    trashed, failed = _trash_user_data(user_data, user, channel, history)
     history.finish("done", space_freed=freed)
     return _finish(channel, Exit.OK, "done", "Removed.", removed=sorted(expected),
-                   marked_explicit=kept, space_freed=freed)
+                   marked_explicit=kept, space_freed=freed, trashed=trashed,
+                   user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
+
+
+def _trash_user_data(paths: list[Path], user: UserSide, channel: Channel,
+                     history: HistoryWriter) -> tuple[list[str], list[dict]]:
+    """Move the ticked Leftover User Data to the user's Trash, in a child that is the user.
+    A failure is reported per folder; the Removal stays done and nothing is rolled back."""
+    if not paths:
+        return [], []
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(user.home), "USER": user.name, "LOGNAME": user.name,
+           "XDG_DATA_HOME": str(user.home / ".local/share"), "LC_ALL": "C.UTF-8"}
+    try:
+        outcomes = run_as_user(user.uid, user.home, lambda: trash_paths(paths, user.home), env)
+    except Exception as error:  # the child could not drop, crashed or died: nothing was moved
+        outcomes = {str(p): f"Karmel could not do this safely as you: {error}" for p in paths}
+    trashed, failed = [], []
+    for path, reason in outcomes.items():
+        (failed.append({"path": path, "reason": reason}) if reason else trashed.append(path))
+        _step(channel, history, "user_data", "failed" if reason else "done", home_folder=path)
+    return trashed, failed
 
 
 def _step(channel: Channel, history: HistoryWriter, name: str, outcome: str = "done",
-          space_freed: int = 0) -> None:
+          space_freed: int = 0, home_folder: str = "") -> None:
     """Record a finished step on disk, then tell the window."""
-    history.step(name, outcome, space_freed)
-    channel.emit("step", name=name, outcome=outcome, space_freed=space_freed)
+    history.step(name, outcome, space_freed, home_folder)
+    channel.emit("step", name=name, outcome=outcome, space_freed=space_freed, home_folder=home_folder)
 
 
 def _cancelled(channel: Channel, history: HistoryWriter) -> Exit:

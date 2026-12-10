@@ -10,7 +10,9 @@ from __future__ import annotations
 import enum
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import Preview, RemovalMode, Source
@@ -22,6 +24,7 @@ IMPLEMENTED = ("remove", "repair")
 PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
 MAX_KEPT = 500
+MAX_USER_DATA = 50  # ticked Leftover User Data folders in one plan
 
 
 class Exit(enum.IntEnum):
@@ -42,6 +45,7 @@ class Exit(enum.IntEnum):
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]{1,127}(:[a-z0-9\-]{1,32})?")
 FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint"}
+_OPTIONAL_KEYS = {"user_data"}  # absent means none
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -57,26 +61,30 @@ class Plan:
     items: tuple[str, ...]
     mark_explicit: tuple[str, ...]
     fingerprint: str
+    user_data: tuple[str, ...] = ()  # ticked Leftover User Data folders, moved to the Trash
 
     def to_dict(self) -> dict:
+        extra = {"user_data": list(self.user_data)} if self.user_data else {}
         return {
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),
-            "mark_explicit": list(self.mark_explicit), "fingerprint": self.fingerprint,
+            "mark_explicit": list(self.mark_explicit), "fingerprint": self.fingerprint, **extra,
         }
 
     def to_line(self) -> bytes:
         return json.dumps(self.to_dict()).encode() + b"\n"
 
 
-def plan_from_preview(preview: Preview) -> Plan:
-    """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint."""
+def plan_from_preview(preview: Preview, user_data: Iterable[Path] = ()) -> Plan:
+    """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint,
+    and the Leftover User Data the user left ticked (none by default: never silent)."""
     if preview.item.source is not Source.APT:
         raise ValueError("only APT Removals reach the helper in this version")
     return Plan(
         action="remove", source="apt", mode=preview.mode, items=(preview.item.name,),
         mark_explicit=preview.mark_explicit,
         fingerprint=fingerprint(preview.item, preview.mode, preview),
+        user_data=tuple(str(p) for p in user_data),
     )
 
 
@@ -91,7 +99,7 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         data = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):  # includes UnicodeDecodeError
         raise PlanRejected("The plan is not valid JSON.") from None
-    if not isinstance(data, dict) or set(data) != _KEYS:
+    if not isinstance(data, dict) or not _KEYS <= set(data) <= _KEYS | _OPTIONAL_KEYS:
         raise PlanRejected("The plan does not have exactly the expected fields.")
     if type(data["version"]) is not int or data["version"] != PLAN_VERSION:
         raise PlanRejected("The plan is for a different version of Karmel.")
@@ -106,7 +114,7 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     if mode is None:
         raise PlanRejected("The removal mode is not one of the known modes.")
     if action == "repair":
-        if data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != []:
+        if data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != [] or "user_data" in data:
             raise PlanRejected("A repair names no items.")
         return Plan(action, "apt", mode, (), (), _fingerprint(data))
     items = _names(data["items"], "items")
@@ -115,7 +123,7 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     kept = _names(data["mark_explicit"], "mark_explicit", limit=MAX_KEPT)
     if items[0] in kept:
         raise PlanRejected("The item being removed cannot also be kept.")
-    return Plan(action, "apt", mode, items, kept, _fingerprint(data))
+    return Plan(action, "apt", mode, items, kept, _fingerprint(data), _user_data(data.get("user_data", [])))
 
 
 def _fingerprint(data: dict) -> str:
@@ -123,6 +131,18 @@ def _fingerprint(data: dict) -> str:
     if not isinstance(digest, str) or not FINGERPRINT_RE.fullmatch(digest):
         raise PlanRejected("The plan's fingerprint is malformed.")
     return digest
+
+
+def _user_data(value) -> tuple[str, ...]:
+    """Only the shape here; the helper checks each path against the item's own folders."""
+    if not isinstance(value, list) or len(value) > MAX_USER_DATA:
+        raise PlanRejected("The plan's user_data must be a short list of folders.")
+    for path in value:
+        if not isinstance(path, str) or not path.startswith("/") or "\0" in path or len(path) > 4096:
+            raise PlanRejected("The plan's user_data contains something that is not an absolute path.")
+    if len(set(value)) != len(value):
+        raise PlanRejected("The plan's user_data repeats a folder.")
+    return tuple(value)
 
 
 def _names(value, field: str, limit: int = 1) -> tuple[str, ...]:

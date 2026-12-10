@@ -7,7 +7,7 @@ export DEBIAN_FRONTEND=noninteractive
 SRC=/root/karmel
 
 apt-get update -qq
-apt-get install -y -qq python3-apt pkexec polkitd
+apt-get install -y -qq python3-apt python3-gi gir1.2-glib-2.0 pkexec polkitd
 
 id karmel-test >/dev/null 2>&1 || useradd -m -s /bin/bash karmel-test
 install -m 0644 "$SRC/tests/vm/files/49-karmel-test.rules" /etc/polkit-1/rules.d/49-karmel-test.rules

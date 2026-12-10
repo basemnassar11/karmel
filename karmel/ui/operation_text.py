@@ -41,7 +41,12 @@ def result_text(outcome: Outcome) -> ResultText:
         removed = _("1 item was removed.") if n == 1 else _("{n} items were removed.").format(n=n)
         freed = (_("{size} was freed.").format(size=GLib.format_size(outcome.space_freed))
                  if outcome.space_freed > 0 else _("No space was freed."))
-        return ResultText(_("Removed"), f"{removed} {freed}")
+        text = f"{removed} {freed}"
+        if outcome.trashed:
+            text += " " + _("Leftover User Data: moved to Trash; empty Trash to free it.")
+        if outcome.trash_failed:
+            text += " " + _("Could not move to Trash: {paths}.").format(paths=", ".join(outcome.trash_failed))
+        return ResultText(_("Removed"), text)
     if kind in (OutcomeKind.DISMISSED, OutcomeKind.NOT_AUTHORIZED, OutcomeKind.UNAVAILABLE):
         return ResultText(_("Nothing changed"), outcome.message)
     if kind is OutcomeKind.CHANGED:

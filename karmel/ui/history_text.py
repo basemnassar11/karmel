@@ -33,6 +33,7 @@ def _step_name(name: str) -> str:
     return {
         "keep": _("Keep unticked dependencies"), "remove": _("Remove"),
         "configure": _("Finish interrupted changes"), "fix-broken": _("Fix broken dependencies"),
+        "user_data": _("Move Leftover User Data to the Trash"),
     }.get(name, name)
 
 

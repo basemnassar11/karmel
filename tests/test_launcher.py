@@ -193,3 +193,14 @@ def test_a_removal_interrupted_part_way_reports_the_state_it_left(tmp_path, root
     assert outcome.kind is OutcomeKind.INTERRUPTED
     assert not outcome.nothing_changed
     assert "app" in outcome.state and "Repair" in outcome.state
+
+
+def test_trashed_user_data_comes_back_in_the_outcome(tmp_path, root, user_home):
+    (user_home / ".config/app").mkdir(parents=True)
+    mine = launcher(tmp_path, root, AUTHORISED)
+    mine._env.update(KARMEL_HELPER_TEST_HOME=str(user_home), XDG_DATA_HOME=str(user_home / ".local/share"))
+
+    outcome = mine.run(preview_plan(root, "app", user_data=[user_home / ".config/app"]))
+
+    assert outcome.kind is OutcomeKind.DONE
+    assert outcome.trashed == (str(user_home / ".config/app"),) and outcome.trash_failed == ()

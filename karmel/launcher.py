@@ -59,6 +59,8 @@ class Outcome:
     state: str = ""  # where the system stands after a failure
     space_freed: int = 0
     removed: tuple[str, ...] = ()
+    trashed: tuple[str, ...] = ()  # Leftover User Data folders moved to the Trash
+    trash_failed: tuple[str, ...] = ()  # folders it could not move
 
     @property
     def nothing_changed(self) -> bool:
@@ -155,7 +157,10 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
     if kind is OutcomeKind.DONE and code == Exit.OK:
         return Outcome(
             kind, result.get("message", ""), space_freed=_int(result.get("space_freed")),
-            removed=tuple(n for n in result.get("removed", []) if isinstance(n, str)))
+            removed=tuple(n for n in result.get("removed", []) if isinstance(n, str)),
+            trashed=tuple(p for p in result.get("trashed", []) if isinstance(p, str)),
+            trash_failed=tuple(f["path"] for f in result.get("user_data_failed", [])
+                               if isinstance(f, dict) and isinstance(f.get("path"), str)))
     if kind is not None and kind is not OutcomeKind.DONE and code != Exit.OK:
         return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")))
     # No result line, or one that contradicts the exit code: say what is known, not a guess.

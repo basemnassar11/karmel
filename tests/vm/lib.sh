@@ -28,11 +28,12 @@ build_deb() {
     dpkg-deb --build "$dir" "$WORK/$name.deb" >/dev/null
 }
 
-# make_plan NAME: confirm the Preview of removing NAME as the test user.
+# make_plan NAME [MODE [USER_DATA_FOLDER...]]: confirm the Preview of removing NAME as the test
+# user (MODE is remove or remove_completely), ticking the given Leftover User Data folders.
 # Writes $WORK/plan.json; prints the Orphaned Dependencies the Preview listed.
 make_plan() {
     runuser -u karmel-test -- env PYTHONPATH=/usr/lib/karmel PYTHONDONTWRITEBYTECODE=1 \
-        python3 /srv/karmel-vm/make_plan.py "$1" "$WORK/plan.json"
+        python3 /srv/karmel-vm/make_plan.py "$1" "$WORK/plan.json" "${@:2}"
 }
 
 # make_repair_plan: confirm the Preview of a Repair as the test user. Writes $WORK/plan.json;
