@@ -190,10 +190,11 @@ class FileRemoval:
 
 @dataclass(frozen=True)
 class CleanupEntry:
-    """One thing a Cleanup Step would remove: a package name or a file name."""
+    """One thing a Cleanup Step would remove: a package name, a file name or a snap."""
 
     name: str
     size: int  # bytes
+    detail: str = ""  # what tells entries of one name apart, e.g. "Revision 9303"
 
 
 @dataclass(frozen=True)
@@ -208,6 +209,8 @@ class Simulation:
     dependent_items: other Installed Items that would be removed because they need the item.
     in_use_by: Installed Items that still use the item (a Flatpak runtime an app runs on):
         any one refuses the Removal.
+    used_by: names of other installed items that use this one (a snap's shared content,
+        say); the Removal is refused while any exist.
     """
 
     orphaned_dependencies: tuple[InstalledItem, ...] = ()
@@ -219,6 +222,7 @@ class Simulation:
     cleanup_files: tuple[FileRemoval, ...] = ()  # its launcher, autostart entry and icons
     refresh_caches: bool = False  # refresh the desktop and icon caches afterwards
     cannot_remove: str = ""  # why the item is listed but never removed; "" when it can be
+    used_by: tuple[str, ...] = ()
     # APT's Cleanup Step candidates, as they stand once this Removal has happened.
     unused_packages: tuple[InstalledItem, ...] = ()  # autoremovable before this Operation
     leftover_config: tuple[InstalledItem, ...] = ()  # in dpkg's "rc" state before this Operation
@@ -226,6 +230,8 @@ class Simulation:
     in_use_by: tuple[InstalledItem, ...] = ()
     # Flatpak's Cleanup Step candidate: runtimes and extensions no app uses once the item is gone.
     unused_refs: tuple[InstalledItem, ...] = ()
+    # Snap's Cleanup Step candidate: disabled revisions of snaps other than the item.
+    old_revisions: tuple[CleanupEntry, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -253,6 +259,7 @@ class CleanupKind(enum.Enum):
     PACKAGE_CACHE = "Package cache"
     LAUNCHERS_AND_ICONS = "Launchers and icons"  # AppImage and Manual Install
     UNUSED_RUNTIMES = "Unused runtimes"  # Flatpak
+    OLD_SNAP_REVISIONS = "Old versions of other snaps"
 
 
 @dataclass(frozen=True)
@@ -287,6 +294,7 @@ class Preview:
 
     protected_hits: Protected Items the Removal would take; any hit refuses it.
     in_use_by: Installed Items that still use the item; any one refuses it too.
+    used_by: other installed items that use this one; any of them refuses it too.
     warnings: plain-language cautions the user reads before confirming.
     """
 
@@ -303,12 +311,13 @@ class Preview:
     cleanup_files: tuple[FileRemoval, ...] = ()
     refresh_caches: bool = False
     cannot_remove: str = ""
+    used_by: tuple[str, ...] = ()
     cleanup_steps: tuple[CleanupStep, ...] = ()
     in_use_by: tuple[InstalledItem, ...] = ()
 
     @property
     def refused(self) -> bool:
-        return bool(self.protected_hits or self.in_use_by or self.cannot_remove)
+        return bool(self.protected_hits or self.in_use_by or self.used_by or self.cannot_remove)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from karmel.core.model import CleanupKind, CleanupStep, LeftoverEntry, Preview
+from karmel.core.model import CleanupEntry, CleanupKind, CleanupStep, LeftoverEntry, Preview
 from karmel.i18n import _
 
 ORPHANS_HEADING = _("Removed along with it")
@@ -20,6 +20,7 @@ _STEP_TITLES = {
     CleanupKind.PACKAGE_CACHE: _("Clear the package cache"),
     CleanupKind.LAUNCHERS_AND_ICONS: _("Remove its launcher, autostart entry and unused icons"),
     CleanupKind.UNUSED_RUNTIMES: _("Remove unused runtimes"),
+    CleanupKind.OLD_SNAP_REVISIONS: _("Old versions of other snaps"),
 }
 
 
@@ -33,9 +34,11 @@ class ConfirmText:
 def confirm_text(preview: Preview) -> ConfirmText:
     """The confirm button names the total. Disabled until Removal itself exists."""
     if preview.refused:
-        return ConfirmText(
-            _("Remove"), sensitive=False,
-            reason=_("Karmel will not remove this: the computer needs something it would take."))
+        reason = (
+            _("Karmel will not remove this: the computer needs something it would take.")
+            if preview.protected_hits else
+            _("Karmel will not remove this: other apps need it."))
+        return ConfirmText(_("Remove"), sensitive=False, reason=reason)
     n = preview.total_count
     # ponytail: two strings instead of ngettext; add ngettext when translations start.
     label = _("Remove 1 item") if n == 1 else _("Remove {n} items").format(n=n)
@@ -44,7 +47,7 @@ def confirm_text(preview: Preview) -> ConfirmText:
 
 def refusal_lines(preview: Preview) -> list[str]:
     """One plain-language line per Protected Item the Removal would take, or why it cannot go,
-    and one naming what still uses the item."""
+    and one each naming what still uses the item."""
     if preview.cannot_remove:
         return [preview.cannot_remove]
     lines = [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
@@ -52,6 +55,9 @@ def refusal_lines(preview: Preview) -> list[str]:
         users = ", ".join(i.name for i in preview.in_use_by)
         lines.append(_("{name} is still used by {users}. Remove those first.").format(
             name=preview.item.name, users=users))
+    if preview.used_by:
+        lines.append(_("{name} provides content that {users} use. They would stop working.")
+                     .format(name=preview.item.name, users=", ".join(preview.used_by)))
     return lines
 
 
@@ -72,6 +78,12 @@ def leftover_text(entry: LeftoverEntry) -> tuple[str, str]:
     return str(entry.path), GLib.format_size(entry.size)
 
 
+def cleanup_entry_text(entry: CleanupEntry) -> tuple[str, str]:
+    """Title and subtitle of a Cleanup Step's entry: the name, then its detail and size."""
+    size = GLib.format_size(entry.size)
+    return entry.name, f"{entry.detail} \u00b7 {size}" if entry.detail else size
+
+
 def cleanup_step_text(step: CleanupStep) -> tuple[str, str]:
     """Title and subtitle of a Cleanup Step row; a skipped step says why instead of what."""
     title = _STEP_TITLES[step.kind]
@@ -82,4 +94,7 @@ def cleanup_step_text(step: CleanupStep) -> tuple[str, str]:
         return title, _("Nothing to remove")
     # ponytail: no ngettext until translations start.
     count = _("1 item") if len(step.entries) == 1 else _("{n} items").format(n=len(step.entries))
-    return title, _("{count}, {size}").format(count=count, size=GLib.format_size(step.size))
+    text = _("{count}, {size}").format(count=count, size=GLib.format_size(step.size))
+    if step.kind is CleanupKind.OLD_SNAP_REVISIONS:
+        text += " " + _("Those snaps cannot roll back to an earlier version afterwards.")
+    return title, text

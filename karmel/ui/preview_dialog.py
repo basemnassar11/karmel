@@ -12,8 +12,8 @@ from karmel.core.model import CleanupKind, InstalledItem, Preview, RemovalMode
 from karmel.i18n import _
 from karmel.machine_facts import read_machine_facts
 from karmel.ui.preview_text import (
-    CLEANUP_HEADING, DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, cleanup_step_text,
-    confirm_text, file_lines, leftover_text, refusal_lines, space_text,
+    CLEANUP_HEADING, DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, cleanup_entry_text,
+    cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines, space_text,
 )
 from karmel.ui.preview_worker import PreviewWorker
 
@@ -191,8 +191,8 @@ class PreviewDialog(Adw.Dialog):
             check.connect("toggled", lambda c, k=step.kind: self._step_ticks.__setitem__(k, c.get_active()))
             row.add_prefix(check)
             for entry in step.entries:
-                row.add_row(Adw.ActionRow(title=GLib.markup_escape_text(entry.name),
-                                          subtitle=GLib.format_size(entry.size)))
+                name, detail = cleanup_entry_text(entry)
+                row.add_row(Adw.ActionRow(title=GLib.markup_escape_text(name), subtitle=detail))
             group.add(row)
         self._groups.add(group)
         self._shown.append(group)
