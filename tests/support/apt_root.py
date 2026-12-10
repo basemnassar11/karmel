@@ -83,6 +83,7 @@ class AptRoot:
         depends: str = "",
         description: str = "A fixture package",
         launcher: str | None = None,
+        launcher_id: str | None = None,
         installed_at: datetime | None = None,
         repos: tuple[Repo, ...] = (),
     ) -> None:
@@ -91,7 +92,8 @@ class AptRoot:
         auto: pulled in as a dependency (listed in apt's extended_states).
         in_os_install: present in the installer's initial package status.
         launcher: the text of the package's .desktop file, installed under
-        /usr/share/applications (see desktop_entry()).
+        /usr/share/applications (see desktop_entry()), as <launcher_id>.desktop
+        (the package name by default).
         installed_at: when dpkg last installed it (the mtime of its .list file).
         repos: the repositories offering exactly this version; none means a
         local .deb or a repository that has since been removed.
@@ -107,7 +109,7 @@ class AptRoot:
         if installed_at is not None:
             self._installed_at[name] = installed_at
         if launcher is not None:
-            app = f"/usr/share/applications/{name}.desktop"
+            app = f"/usr/share/applications/{launcher_id or name}.desktop"
             self._files[name] = ["/usr", "/usr/share", app]
             self._desktop[app] = launcher
 
@@ -190,11 +192,14 @@ def _sources_line(repo: Repo) -> str:
     return f"deb [trusted={trust}] http://{repo.site}/ubuntu {repo.suite} {repo.component}\n"
 
 
-def desktop_entry(*, no_display: bool = False, icon: str | None = None) -> str:
+def desktop_entry(
+    *, no_display: bool = False, icon: str | None = None, wm_class: str | None = None
+) -> str:
     return (
         "[Desktop Entry]\nType=Application\nName=Fixture App\nExec=fixture\n"
         + ("NoDisplay=true\n" if no_display else "")
         + (f"Icon={icon}\n" if icon else "")
+        + (f"StartupWMClass={wm_class}\n" if wm_class else "")
     )
 
 

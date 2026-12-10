@@ -6,11 +6,12 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from karmel.core.model import Preview
+from karmel.core.model import LeftoverEntry, Preview
 from karmel.i18n import _
 
 ORPHANS_HEADING = _("Removed along with it")
 DEPENDENTS_HEADING = _("These apps will also be removed")
+LEFTOVERS_HEADING = _("Leftover User Data")
 
 
 @dataclass(frozen=True)
@@ -30,3 +31,8 @@ def confirm_text(preview: Preview) -> ConfirmText:
 
 def space_text(preview: Preview) -> str:
     return _("About {size} will be freed").format(size=GLib.format_size(preview.space_freed))
+
+
+def leftover_text(entry: LeftoverEntry) -> tuple[str, str]:
+    """Title and subtitle of a Leftover User Data row: the full path, then the size."""
+    return str(entry.path), GLib.format_size(entry.size)

@@ -12,7 +12,7 @@ import apt_pkg
 from karmel.backends.base import (
     CancelledFn, ProgressFn, ScanCancelled, SimulationCancelled, SourceBackend,
 )
-from karmel.backends.desktop_entry import is_visible_launcher
+from karmel.backends.desktop_entry import is_visible_launcher, read_entry
 from karmel.core.model import AptRepo, InstalledItem, RemovalMode, Simulation, Source
 
 
@@ -46,7 +46,8 @@ class AptBackend(SourceBackend):
 
     def _item(self, pkg: apt.Package, initial: set[str]) -> InstalledItem:
         listing = self._listing(pkg)
-        launcher = self._visible_launcher(listing)
+        desktops = self._desktop_files(listing)
+        launcher = next((d for d in desktops if is_visible_launcher(d)), None)
         return InstalledItem(
             name=pkg.name,  # arch suffix only for non-native architectures
             version=pkg.installed.version,
@@ -57,6 +58,9 @@ class AptBackend(SourceBackend):
             in_os_install=pkg.name in initial,
             description=pkg.installed.summary,
             icon=_desktop_icon(launcher) if launcher else "",
+            launcher_ids=tuple(d.stem for d in desktops),
+            wm_classes=tuple(
+                w for d in desktops if (w := (read_entry(d) or {}).get("StartupWMClass"))),
             installed_date=_mtime(listing),
             apt_repos=tuple(
                 AptRepo(o.origin, o.archive, o.component, o.site, o.trusted)
@@ -90,16 +94,16 @@ class AptBackend(SourceBackend):
                 return listing
         return None
 
-    def _visible_launcher(self, listing: Path | None) -> Path | None:
-        """The package's visible .desktop file, if it installed one."""
+    def _desktop_files(self, listing: Path | None) -> list[Path]:
+        """The .desktop files the package installed that exist on disk."""
         if listing is None:
-            return None
-        for line in listing.read_text(errors="replace").splitlines():
-            if line.startswith("/usr/share/applications/") and line.endswith(".desktop"):
-                desktop = self._root / line.lstrip("/")
-                if is_visible_launcher(desktop):
-                    return desktop
-        return None
+            return []
+        files = (
+            self._root / line.lstrip("/")
+            for line in listing.read_text(errors="replace").splitlines()
+            if line.startswith("/usr/share/applications/") and line.endswith(".desktop")
+        )
+        return [f for f in files if f.is_file()]
 
     def simulate(
         self,

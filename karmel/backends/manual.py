@@ -45,16 +45,16 @@ class ManualInstallBackend(SourceBackend):
             (p, is_visible(e)) for _, e in launchers if (p := exec_program(e))
         ]
         candidates = (
-            [(d.name, d, _launched_from(d, programs)) for d in self._opt_dirs(owned)]
-            + [(p.name, p, False) for p in self._usr_local(owned)]
+            [(d.name, d, _launched_from(d, programs), {}) for d in self._opt_dirs(owned)]
+            + [(p.name, p, False, {}) for p in self._usr_local(owned)]
             + [
-                (path.stem, path, is_visible(entry))
+                (path.stem, path, is_visible(entry), entry)
                 for path, entry in launchers
                 if self._logical(path) not in owned and not _launches_appimage(entry)
             ]
         )
         items = []
-        for done, (name, path, visible) in enumerate(candidates):
+        for done, (name, path, visible, entry) in enumerate(candidates):
             if cancelled and cancelled():
                 raise ScanCancelled
             st = path.lstat()
@@ -66,6 +66,8 @@ class ManualInstallBackend(SourceBackend):
                     installed_size=_size(path, st),
                     explicitly_installed=True,
                     has_visible_launcher=visible,
+                    launcher_ids=(name,) if entry else (),
+                    wm_classes=(entry["StartupWMClass"],) if entry.get("StartupWMClass") else (),
                     file_facts=read_file_facts(path, st),
                 )
             )
