@@ -180,16 +180,11 @@ class RemovalMode(enum.Enum):
 
 
 @dataclass(frozen=True)
-class CleanupStep:
-    """One kind of tidying offered with a Removal, with its own checkbox in the Preview.
-
-    items: what the step would remove; space_freed: bytes it frees.
-    """
+class CleanupEntry:
+    """One thing a Cleanup Step would remove: a package name or a file name."""
 
     name: str
-    items: tuple[InstalledItem, ...]
-    space_freed: int = 0
-    ticked: bool = True  # ticked by default
+    size: int  # bytes
 
 
 @dataclass(frozen=True)
@@ -204,15 +199,19 @@ class Simulation:
     dependent_items: other Installed Items that would be removed because they need the item.
     in_use_by: Installed Items that still use the item (a Flatpak runtime an app runs on):
         any one refuses the Removal.
-    cleanup_steps: the Cleanup Steps this Source offers once the item is gone.
     """
 
     orphaned_dependencies: tuple[InstalledItem, ...] = ()
     kept_dependencies: tuple[InstalledItem, ...] = ()
     dependent_items: tuple[InstalledItem, ...] = ()
     space_freed: int = 0  # bytes
+    # APT's Cleanup Step candidates, as they stand once this Removal has happened.
+    unused_packages: tuple[InstalledItem, ...] = ()  # autoremovable before this Operation
+    leftover_config: tuple[InstalledItem, ...] = ()  # in dpkg's "rc" state before this Operation
+    cached_files: tuple[CleanupEntry, ...] = ()  # downloaded package files
     in_use_by: tuple[InstalledItem, ...] = ()
-    cleanup_steps: tuple[CleanupStep, ...] = ()
+    # Flatpak's Cleanup Step candidate: runtimes and extensions no app uses once the item is gone.
+    unused_refs: tuple[InstalledItem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -232,13 +231,47 @@ class LeftoverEntry:
     ticked: bool  # pre-ticked: only under "Remove completely"
 
 
+class CleanupKind(enum.Enum):
+    """The Cleanup Steps, in the order the Preview lists them."""
+
+    UNUSED_PACKAGES = "Unused Packages"
+    LEFTOVER_CONFIG = "Leftover configuration"
+    PACKAGE_CACHE = "Package cache"
+    UNUSED_RUNTIMES = "Unused runtimes"  # Flatpak
+
+
+@dataclass(frozen=True)
+class CleanupStep:
+    """One Cleanup Step in the Preview, with its own checkbox.
+
+    protected_hits: Protected Items the step would take; any hit skips the step
+    (the rest of the Operation still runs).
+    """
+
+    kind: CleanupKind
+    entries: tuple[CleanupEntry, ...]
+    protected_hits: tuple[ProtectedHit, ...] = ()
+
+    @property
+    def skipped(self) -> bool:
+        return bool(self.protected_hits)
+
+    @property
+    def ticked(self) -> bool:
+        """Ticked by default, unless the step is skipped."""
+        return not self.skipped
+
+    @property
+    def size(self) -> int:
+        return sum(e.size for e in self.entries)
+
+
 @dataclass(frozen=True)
 class Preview:
     """The simulated result of a Removal, shown before anything changes.
 
     protected_hits: Protected Items the Removal would take; any hit refuses it.
     in_use_by: Installed Items that still use the item; any one refuses it too.
-    cleanup_steps: Cleanup Steps that follow the Removal, each its own checkbox.
     warnings: plain-language cautions the user reads before confirming.
     """
 
@@ -251,8 +284,8 @@ class Preview:
     protected_hits: tuple[ProtectedHit, ...] = ()
     warnings: tuple[str, ...] = ()
     leftover_user_data: tuple[LeftoverEntry, ...] = ()
-    in_use_by: tuple[InstalledItem, ...] = ()
     cleanup_steps: tuple[CleanupStep, ...] = ()
+    in_use_by: tuple[InstalledItem, ...] = ()
 
     @property
     def refused(self) -> bool:

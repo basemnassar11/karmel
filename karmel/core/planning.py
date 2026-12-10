@@ -10,7 +10,9 @@ from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core import protected
 from karmel.core.classification import is_application
 from karmel.core.leftovers import find_leftover_user_data
-from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
+from karmel.core.model import (
+    CleanupEntry, CleanupKind, CleanupStep, InstalledItem, Preview, RemovalMode, Simulation, Source,
+)
 from karmel.core.protected import MachineFacts
 from karmel.i18n import _
 
@@ -60,14 +62,35 @@ def plan_removal(
         kept_dependencies=sim.kept_dependencies,
         dependent_items=sim.dependent_items,
         in_use_by=sim.in_use_by,
-        cleanup_steps=sim.cleanup_steps,
         space_freed=sim.space_freed,
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
         warnings=warnings,
         leftover_user_data=(
             find_leftover_user_data(item, inventory, home, mode) if home else ()),
+        cleanup_steps=(_cleanup_steps(sim, machine) if item.source is Source.APT
+                       else _flatpak_cleanup_steps(sim, machine) if item.source is Source.FLATPAK
+                       else ()),
     )
+
+
+def _cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
+    """Each APT Cleanup Step, checked against the Protected Item rules on its own."""
+    def entries(items):
+        return tuple(CleanupEntry(i.name, i.installed_size) for i in items)
+
+    return (
+        CleanupStep(CleanupKind.UNUSED_PACKAGES, entries(sim.unused_packages),
+                    protected.check(sim.unused_packages, machine)),
+        CleanupStep(CleanupKind.LEFTOVER_CONFIG, entries(sim.leftover_config),
+                    protected.check(sim.leftover_config, machine)),
+        CleanupStep(CleanupKind.PACKAGE_CACHE, sim.cached_files),
+    )
+
+
+def _flatpak_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
+    entries = tuple(CleanupEntry(i.name, i.installed_size) for i in sim.unused_refs)
+    return (CleanupStep(CleanupKind.UNUSED_RUNTIMES, entries, protected.check(sim.unused_refs, machine)),)
 
 
 def _metapackage_warning(name: str, apps: int) -> str:

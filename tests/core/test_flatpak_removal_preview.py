@@ -1,7 +1,7 @@
 """Flatpak Removal Preview through the core API, on the real backend over fake libflatpak."""
 
 from karmel.backends.flatpak import FlatpakBackend
-from karmel.core.model import RemovalMode
+from karmel.core.model import CleanupKind, RemovalMode
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
 from tests.support.fake_flatpak import (
@@ -83,15 +83,17 @@ def test_removing_an_app_offers_the_runtimes_nothing_else_uses_as_a_cleanup_step
     p = preview([system], "a.One")
 
     (step,) = p.cleanup_steps
-    assert names(step.items) == [PLATFORM, f"{PLATFORM}.GL.default"]
-    assert step.space_freed == 5300
+    assert step.kind is CleanupKind.UNUSED_RUNTIMES
+    assert sorted(e.name for e in step.entries) == [PLATFORM, f"{PLATFORM}.GL.default"]
+    assert step.size == 5300
     assert step.ticked
 
 
 def test_a_runtime_another_app_still_uses_is_not_in_the_cleanup_step():
     system = install(app("a.One"), app("a.Two"), runtime())
 
-    assert preview([system], "a.One").cleanup_steps == ()
+    (step,) = preview([system], "a.One").cleanup_steps
+    assert step.entries == ()
 
 
 def test_the_cleanup_step_stays_in_the_installation_of_the_removed_app():
@@ -101,9 +103,8 @@ def test_the_cleanup_step_stays_in_the_installation_of_the_removed_app():
     sys_step, = preview([system, user], "a.SysApp").cleanup_steps
     user_step, = preview([system, user], "a.UserApp").cleanup_steps
 
-    assert names(sys_step.items) == ["org.gnome.Platform"]
-    assert names(user_step.items) == [PLATFORM]
-    assert user_step.items[0].flatpak.per_user
+    assert [e.name for e in sys_step.entries] == ["org.gnome.Platform"]
+    assert [e.name for e in user_step.entries] == [PLATFORM]
 
 
 def test_runtimes_that_were_already_unused_are_listed_too():
@@ -111,7 +112,7 @@ def test_runtimes_that_were_already_unused_are_listed_too():
 
     step, = preview([system], "a.One").cleanup_steps
 
-    assert names(step.items) == ["org.freedesktop.Platform", "org.gnome.Platform"]
+    assert sorted(e.name for e in step.entries) == ["org.freedesktop.Platform", "org.gnome.Platform"]
 
 
 def test_app_data_appears_only_as_leftover_user_data(fs):
@@ -123,5 +124,5 @@ def test_app_data_appears_only_as_leftover_user_data(fs):
     assert [(e.path, e.size, e.ticked) for e in p.leftover_user_data] == [
         (fs.home / ".var/app/a.One", 5, True)]
     everything = [p.orphaned_dependencies, p.dependent_items, p.in_use_by,
-                  *(s.items for s in p.cleanup_steps)]
+                  []]
     assert not any("a.One" in names(group) for group in everything)

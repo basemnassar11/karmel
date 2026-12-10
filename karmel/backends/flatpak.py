@@ -12,10 +12,9 @@ from gi.repository import GLib
 
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
 from karmel.core.model import (
-    CleanupStep, FlatpakFacts, FlatpakKind, FlatpakPermissions, InstalledItem, RemovalMode,
+    FlatpakFacts, FlatpakKind, FlatpakPermissions, InstalledItem, RemovalMode,
     Simulation, Source,
 )
-from karmel.i18n import _
 
 VERIFIED_KEY = "flathub::verification::verified"
 
@@ -110,17 +109,13 @@ class FlatpakBackend(SourceBackend):
         users = [self._item(inst, r, catalogs) for r in _apps_using(inst, ref)]
         return Simulation(
             space_freed=item.installed_size, in_use_by=tuple(users),
-            cleanup_steps=self._cleanup_steps(inst, ref, catalogs))
+            unused_refs=self._unused_refs(inst, ref, catalogs))
 
-    def _cleanup_steps(self, inst, removed, catalogs) -> tuple[CleanupStep, ...]:
+    def _unused_refs(self, inst, removed, catalogs) -> tuple[InstalledItem, ...]:
         """Unused refs in the removed ref's own installation, as if it were already gone."""
         options = GLib.Variant("a{sv}", {"exclude-refs": GLib.Variant("as", [removed.format_ref()])})
-        unused = [self._item(inst, r, catalogs)
-                  for r in inst.list_unused_refs_with_options(None, None, options)]
-        if not unused:
-            return ()
-        return (CleanupStep(_("Remove unused runtimes"), tuple(unused),
-                            sum(i.installed_size for i in unused)),)
+        return tuple(self._item(inst, r, catalogs)
+                     for r in inst.list_unused_refs_with_options(None, None, options))
 
     def _find(self, item: InstalledItem):
         """The installation and ref behind a Flatpak item."""
