@@ -16,7 +16,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from karmel.helper.protocol import Exit, Plan
+from karmel.helper.protocol import Exit, Plan, StepResult
 from karmel.i18n import _
 
 HELPER_PATH = "/usr/libexec/karmel/karmel-helper"
@@ -59,6 +59,7 @@ class Outcome:
     state: str = ""  # where the system stands after a failure
     space_freed: int = 0
     removed: tuple[str, ...] = ()
+    steps: tuple[StepResult, ...] = ()  # the Cleanup Steps that followed a Removal
 
     @property
     def nothing_changed(self) -> bool:
@@ -155,7 +156,9 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
     if kind is OutcomeKind.DONE and code == Exit.OK:
         return Outcome(
             kind, result.get("message", ""), space_freed=_int(result.get("space_freed")),
-            removed=tuple(n for n in result.get("removed", []) if isinstance(n, str)))
+            removed=tuple(n for n in result.get("removed", []) if isinstance(n, str)),
+            steps=tuple(r for d in result.get("steps") or [] if isinstance(d, dict)
+                        and (r := StepResult.from_dict(d))))
     if kind is not None and kind is not OutcomeKind.DONE and code != Exit.OK:
         return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")))
     # No result line, or one that contradicts the exit code: say what is known, not a guess.

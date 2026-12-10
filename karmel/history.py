@@ -34,9 +34,10 @@ class HistoryUser:
 @dataclass(frozen=True)
 class HistoryStep:
     name: str  # "keep", "remove", or a Cleanup Step's name
-    outcome: str  # "done" or "failed"
+    outcome: str  # "done", "failed" or "skipped"
     space_freed: int = 0  # bytes, measured
     home_folder: str = ""  # a folder in a user's home this step touched; "" for none
+    reason: str = ""  # why a step failed or was skipped
 
 
 @dataclass(frozen=True)
@@ -74,10 +75,10 @@ class HistoryWriter:
         self._append("operation", status="running")
 
     def step(self, name: str, outcome: str = "done", space_freed: int = 0,
-             home_folder: str = "") -> None:
+             home_folder: str = "", reason: str = "") -> None:
         self.steps_done += 1
         self._append("step", name=name, outcome=outcome, space_freed=space_freed,
-                     home_folder=home_folder)
+                     home_folder=home_folder, reason=reason)
 
     def finish(self, status: str, reason: str = "", space_freed: int = 0) -> None:
         self._append("operation", status=status, reason=reason, space_freed=space_freed,
@@ -115,7 +116,8 @@ def read_history(path: Path = HISTORY_PATH) -> list[HistoryEntry]:
             entry = entries.setdefault(op, {"steps": []})
             if kind == "step":
                 entry["steps"].append(HistoryStep(
-                    rec["name"], rec["outcome"], rec["space_freed"], rec["home_folder"]))
+                    rec["name"], rec["outcome"], rec["space_freed"], rec["home_folder"],
+                    rec.get("reason", "")))
             else:
                 entry.update(rec)  # the last operation record wins
             entry.setdefault("first", rec)

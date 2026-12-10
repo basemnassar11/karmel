@@ -20,6 +20,7 @@ from apt.progress.base import InstallProgress
 from karmel.backends.apt import AptBackend
 
 APT_MARK = "/usr/bin/apt-mark"
+APT_GET = "/usr/bin/apt-get"
 
 
 class LockBusy(Exception):
@@ -80,6 +81,33 @@ class AptSystem:
             raise
 
 
+    def remove_unused(self, expected: set[str], progress: Callable[[int, int], None]) -> None:
+        """Remove exactly these Unused Packages (keeping their configuration, like autoremove)."""
+        real = str(self.root) == "/"
+        cache = apt.Cache() if real else apt.Cache(rootdir=str(self.root), memonly=True)
+        for name in expected:
+            cache[name].mark_delete(auto_fix=False, purge=False)
+        if {p.name for p in cache.get_changes() if p.marked_delete} != expected:
+            raise NotStarted("The packages to remove changed while starting.")
+        try:
+            cache.commit(install_progress=_Progress(progress))
+        except (apt_pkg.Error, apt.cache.LockFailedException) as error:
+            if is_lock_error(error):
+                raise LockBusy(str(error)) from None
+            raise
+
+    def purge_config(self, names: list[str]) -> None:
+        """Purge the configuration of packages dpkg already removed. Names come from the
+        system's own database; "--" and an argument list (no shell) keep them arguments."""
+        subprocess.run([APT_GET, "-y", "purge", "--", *names], check=True, capture_output=True,
+                       timeout=600, stdin=subprocess.DEVNULL)
+
+    def clean_cache(self) -> None:
+        """Delete the downloaded package files."""
+        subprocess.run([APT_GET, "clean"], check=True, capture_output=True,
+                       timeout=600, stdin=subprocess.DEVNULL)
+
+
 class _Progress(InstallProgress):
     def __init__(self, progress: Callable[[int, int], None]):
         super().__init__()
@@ -97,7 +125,8 @@ class FixtureSystem(AptSystem):
     behaviour injects failures: "does-nothing" (a removal that never took effect) or
     "stops-part-way" (removes the first package, then dies), "dies-mid-package" (dies
     with the first package half-removed, as dpkg killed in the middle of a package does)
-    or "hangs" (never finishes).
+    or "hangs" (never finishes), or "unused-fails" (a removal that works, then an
+    Unused Packages step that fails).
     """
 
     def __init__(self, root: str | Path, behaviour: str = ""):
@@ -134,6 +163,29 @@ class FixtureSystem(AptSystem):
         if self._behaviour in ("stops-part-way", "dies-mid-package"):
             raise RuntimeError("dpkg was interrupted")
         progress(100, 100)
+
+    def remove_unused(self, expected: set[str], progress: Callable[[int, int], None]) -> None:
+        if self._behaviour == "unused-fails":
+            raise RuntimeError("dpkg: error processing package (--remove)")
+        self._drop(expected, purge=False)
+        progress(100, 100)
+
+    def purge_config(self, names: list[str]) -> None:
+        self._drop(set(names), purge=True)
+
+    def clean_cache(self) -> None:
+        for deb in (self.root / "var/cache/apt/archives").glob("*.deb"):
+            deb.unlink()
+
+    def _drop(self, names: set[str], purge: bool) -> None:
+        path = self.root / "var/lib/dpkg/status"
+        out = []
+        for stanza in _stanzas(path):
+            if _field(stanza, "Package") not in names:
+                out.append(stanza)
+            elif not purge:
+                out.append(stanza.replace("install ok installed", "deinstall ok config-files"))
+        path.write_text("".join(s + "\n\n" for s in out))
 
 
 def _stanzas(path: Path) -> list[str]:

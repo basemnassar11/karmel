@@ -10,10 +10,11 @@ from __future__ import annotations
 import enum
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import Preview, RemovalMode, Source
+from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
 
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
 ACTIONS = ("remove", "cleanup", "reinstall", "repair")
@@ -21,6 +22,9 @@ IMPLEMENTED = ("remove",)
 PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
 MAX_KEPT = 500
+# The Cleanup Steps an APT Removal can run, in the order they run (a step's wire name is its kind's).
+APT_STEPS = tuple(k.name.lower() for k in (
+    CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE))
 
 
 class Exit(enum.IntEnum):
@@ -40,7 +44,7 @@ class Exit(enum.IntEnum):
 # metacharacter, space, slash or leading dash can pass, whatever uses the name later.
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]{1,127}(:[a-z0-9\-]{1,32})?")
 FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
-_KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint"}
+_KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "steps"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -56,26 +60,53 @@ class Plan:
     items: tuple[str, ...]
     mark_explicit: tuple[str, ...]
     fingerprint: str
+    steps: tuple[str, ...] = ()  # the ticked Cleanup Steps, by wire name (APT_STEPS)
 
     def to_dict(self) -> dict:
         return {
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),
             "mark_explicit": list(self.mark_explicit), "fingerprint": self.fingerprint,
+            "steps": list(self.steps),
         }
 
     def to_line(self) -> bytes:
         return json.dumps(self.to_dict()).encode() + b"\n"
 
 
-def plan_from_preview(preview: Preview) -> Plan:
-    """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint."""
+@dataclass(frozen=True)
+class StepResult:
+    name: str  # one of APT_STEPS
+    outcome: str  # "done", "failed" or "skipped"
+    space_freed: int = 0  # bytes; measured, so it can be negative when other programs wrote meanwhile
+    reason: str = ""  # why a step failed or was skipped
+    cleaned: tuple[str, ...] = ()  # package or file names the step took
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "outcome": self.outcome, "space_freed": self.space_freed,
+                "reason": self.reason, "cleaned": list(self.cleaned)}
+
+    @staticmethod
+    def from_dict(data: dict) -> StepResult | None:
+        """A step from the helper's result line; None when it is not one."""
+        try:
+            return StepResult(
+                str(data["name"]), str(data["outcome"]), int(data["space_freed"]),
+                str(data.get("reason", "")), tuple(str(n) for n in data.get("cleaned", ())))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
+def plan_from_preview(preview: Preview, ticked: Iterable[CleanupKind] = ()) -> Plan:
+    """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint,
+    and the ticked Cleanup Steps (those the helper cannot run for this Source are left out)."""
     if preview.item.source is not Source.APT:
         raise ValueError("only APT Removals reach the helper in this version")
     return Plan(
         action="remove", source="apt", mode=preview.mode, items=(preview.item.name,),
         mark_explicit=preview.mark_explicit,
         fingerprint=fingerprint(preview.item, preview.mode, preview),
+        steps=tuple(n for n in APT_STEPS if n in {k.name.lower() for k in ticked}),
     )
 
 
@@ -108,7 +139,10 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     digest = data["fingerprint"]
     if not isinstance(digest, str) or not FINGERPRINT_RE.fullmatch(digest):
         raise PlanRejected("The plan's fingerprint is malformed.")
-    return Plan(action, "apt", mode, items, kept, digest)
+    steps = data["steps"]
+    if not isinstance(steps, list) or any(n not in APT_STEPS for n in steps) or len(set(steps)) != len(steps):
+        raise PlanRejected("The plan's steps are not a list of known cleanup steps.")
+    return Plan(action, "apt", mode, items, kept, digest, tuple(steps))
 
 
 def _names(value, field: str, limit: int = 1) -> tuple[str, ...]:
