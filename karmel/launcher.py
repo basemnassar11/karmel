@@ -62,6 +62,8 @@ class Outcome:
     steps: tuple[StepResult, ...] = ()  # the Cleanup Steps that followed a Removal
     trashed: tuple[str, ...] = ()  # Leftover User Data folders moved to the Trash
     trash_failed: tuple[str, ...] = ()  # folders it could not move
+    installed: tuple[str, ...] = ()  # a Reinstall: what went back on the machine
+    restored: bool = False  # a snap Reinstall: the backup snapshot was restored
 
     @property
     def nothing_changed(self) -> bool:
@@ -159,6 +161,8 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
         return Outcome(
             kind, result.get("message", ""), space_freed=_int(result.get("space_freed")),
             removed=tuple(n for n in result.get("removed", []) if isinstance(n, str)),
+            installed=tuple(n for n in result.get("installed", []) if isinstance(n, str)),
+            restored=result.get("restored") is True,
             steps=tuple(r for d in result.get("steps") or [] if isinstance(d, dict)
                         and (r := StepResult.from_dict(d))),
             trashed=tuple(p for p in result.get("trashed", []) if isinstance(p, str)),

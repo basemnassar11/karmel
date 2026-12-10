@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,6 +53,9 @@ class HistoryEntry:
     reason: str = ""
     stopped_after_step: int = 0
     space_freed: int = 0
+    source: str = ""  # the Source's wire name (apt, snap, flatpak...); "" in a record that did not say
+    # Facts the Operation read about its item, for a later Reinstall: version, build, channel, origin...
+    details: dict = field(default_factory=dict)
 
     @property
     def home_folders(self) -> tuple[str, ...]:
@@ -63,11 +66,12 @@ class HistoryWriter:
     """Appends one Operation's records. A History that cannot be written never stops the
     Operation (the system is more important than its log), but `failed` says so."""
 
-    def __init__(self, path: Path, kind: str, user: HistoryUser, items: tuple[str, ...]):
+    def __init__(self, path: Path, kind: str, user: HistoryUser, items: tuple[str, ...], source: str = ""):
         self._path = path
         self._base = {"operation": uuid.uuid4().hex, "kind": kind, "uid": user.uid,
-                      "user": user.name, "items": list(items)}
+                      "user": user.name, "items": list(items), "source": source}
         self.orphaned: list[str] = []
+        self.details: dict = {}  # what the Operation read about its item; kept on every record
         self.steps_done = 0
         self.failed = False
 
@@ -86,6 +90,7 @@ class HistoryWriter:
 
     def _append(self, record: str, **fields) -> None:
         line = json.dumps({"record": record, **self._base, "orphaned_dependencies": self.orphaned,
+                           "details": self.details,
                            "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                            **fields}) + "\n"
         try:
@@ -136,7 +141,9 @@ def read_history(path: Path = HISTORY_PATH) -> list[HistoryEntry]:
                 status="interrupted" if status == "running" else status,
                 reason=entry.get("reason", ""),
                 stopped_after_step=entry.get("stopped_after_step", 0),
-                space_freed=entry.get("space_freed", 0)))
+                space_freed=entry.get("space_freed", 0),
+                source=first.get("source", ""),
+                details=d if isinstance(d := entry.get("details", {}), dict) else {}))
         except (ValueError, KeyError, TypeError):
             continue
     return result

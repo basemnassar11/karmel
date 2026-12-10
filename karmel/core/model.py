@@ -79,6 +79,7 @@ class FlatpakFacts:
     end_of_life: str | None = None  # reason (or the ref that replaces it)
     flathub_verified: bool | None = None  # None: local metadata cannot tell
     from_bundle: bool = False  # its remote has no URL: installed from a .flatpak bundle file
+    commit: str = ""  # the deployed OSTree commit, which tells two builds of one ref apart
 
     @property
     def installation_label(self) -> str:

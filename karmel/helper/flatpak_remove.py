@@ -62,6 +62,7 @@ def remove_flatpak(plan: Plan, channel: Channel, history: HistoryWriter, user: U
         raise PlanRejected(verdict["message"])
     if verdict["status"] == "changed":
         return _finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+    history.details.update(verdict["details"])  # what a Reinstall needs to put it back from the same remote
     if channel.cancel_requested():
         return _cancelled(channel, history)
 
@@ -114,7 +115,9 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
     if fingerprint(item, plan.mode, sim) != plan.fingerprint:
         return {"status": "changed", "message": CHANGED}
     if not remove:
-        return {"status": "ok"}
+        return {"status": "ok", "details": {
+            "version": item.version, "build": item.flatpak.commit, "origin": item.flatpak.origin,
+            "per_user": item.flatpak.per_user}}
 
     free_before = _free(measured)
     message = ""

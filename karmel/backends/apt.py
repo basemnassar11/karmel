@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from karmel.backends.privileges import shipped_by_package
 from karmel.core.model import (
     AptRepo, CleanupEntry, InstalledItem, RemovalMode, Simulation, Source,
 )
+from karmel.core.reinstall import Offer
+from karmel.i18n import _
 
 
 class AptBackend(SourceBackend):
@@ -242,6 +245,42 @@ class AptBackend(SourceBackend):
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("APT removal runs in the privileged helper (karmel/helper)")
+
+    def offer(self, item: str, details=None) -> Offer:
+        """What the configured repositories offer for a removed package: the version apt would
+        install now, and the packages that come with it (the helper marks those automatic)."""
+        rootdir = None if str(self._root) == "/" else str(self._root)
+        cache = apt.Cache(rootdir=rootdir, memonly=True)
+        if item not in cache:
+            return Offer()
+        pkg = cache[item]
+        if pkg.is_installed:
+            return Offer(installed=True)
+        candidate = pkg.candidate
+        if candidate is None or all(o.archive == "now" for o in candidate.origins):
+            return Offer()  # nothing but dpkg's own record of it: no repository offers it
+        offer = Offer(offered=True, version=candidate.version, build=candidate.version)
+        try:
+            installs, others = self.install_set(cache, item)
+        except SystemError as error:  # apt_pkg.Error: the resolver cannot satisfy it
+            return replace(offer, problem=_("It cannot be installed right now: {why}").format(why=error))
+        if others:
+            return replace(offer, problem=_(
+                "Installing it would also change {names}, so Karmel will not do it.").format(
+                names=", ".join(others)))
+        return replace(offer, dependencies=tuple(installs))
+
+    @staticmethod
+    def install_set(cache, name):
+        """Mark name for install as the user's own request, and return (the other packages apt
+        would install, the packages it would change or remove otherwise). Marks stay in memory."""
+        with cache.actiongroup():
+            cache[name].mark_install(auto_fix=True, auto_inst=True, from_user=True)
+        if cache.broken_count or not cache[name].marked_install:  # the resolver gave up and kept it out
+            raise apt_pkg.Error("the dependencies cannot be satisfied")
+        changes = [p for p in cache.get_changes() if p.name != name]
+        return (sorted(p.name for p in changes if p.marked_install),
+                sorted(p.name for p in changes if not p.marked_install))
 
 
 def _listed_files(listing: Path | None) -> list[str]:

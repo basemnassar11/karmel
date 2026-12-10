@@ -57,6 +57,9 @@ def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root:
         raise PlanRejected("snapd is not answering, so no snap can be removed.") from None
     if item is None:
         raise PlanRejected(f"{name} is not installed.")
+    history.details.update(  # what a Reinstall needs to put it back from the same channel
+        version=item.version, build=item.version, channel=item.channel,
+        confinement=item.snap.confinement, devmode=item.snap.devmode)
     names = {item.name, *item.launcher_ids, *item.wm_classes}
     try:  # text only: the helper reads nothing in the user's home as root
         user_data = [check_leftover_path(text, user.home, names) for text in plan.user_data]

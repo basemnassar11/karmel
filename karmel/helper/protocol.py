@@ -16,11 +16,12 @@ from pathlib import Path
 
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
+from karmel.core.reinstall import ReinstallPreview
 from karmel.core.repair import RepairPreview
 
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
 ACTIONS = ("remove", "cleanup", "reinstall", "repair")
-IMPLEMENTED = ("remove", "repair")
+IMPLEMENTED = ("remove", "reinstall", "repair")
 PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
 MAX_KEPT = 500
@@ -51,6 +52,7 @@ class Exit(enum.IntEnum):
 # metacharacter, space, slash or leading dash can pass, whatever uses the name later.
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]{1,127}(:[a-z0-9\-]{1,32})?")
 FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
+HISTORY_ID_RE = re.compile(r"[0-9a-f]{32}")  # an Operation's id in the History
 # Snap names (lower-case words joined by single hyphens) and revisions ("9313", or "x1" for a local snap).
 SNAP_NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 SNAP_REVISION_RE = re.compile(r"x?[0-9]{1,12}")
@@ -58,7 +60,8 @@ SNAP_REVISION_RE = re.compile(r"x?[0-9]{1,12}")
 REF_RE = re.compile(r"(app|runtime)/[A-Za-z0-9][A-Za-z0-9_.\-]{0,254}/[A-Za-z0-9_\-]{1,32}/[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}")
 SOURCES = ("apt", "snap", "flatpak")
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
-_OPTIONAL_KEYS = {"user_data", "per_user"}  # user_data absent means none; per_user is for Flatpak only
+# user_data absent means none; per_user is for Flatpak only; history and restore_snapshot are a Reinstall's.
+_OPTIONAL_KEYS = {"user_data", "per_user", "history", "restore_snapshot"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -79,9 +82,13 @@ class Plan:
     # Snap only: the (snap, revision) pairs the ticked "old versions of other snaps" step removes.
     old_revisions: tuple[tuple[str, str], ...] = ()
     per_user: bool = False  # Flatpak only: the item lives in the user installation
+    history: str = ""  # Reinstall only: the id of the History record of the removal it undoes
+    restore_snapshot: bool = False  # Reinstall of a snap only: also restore snapd's backup snapshot
 
     def to_dict(self) -> dict:
         extra = {"user_data": list(self.user_data)} if self.user_data else {}
+        if self.action == "reinstall":
+            extra |= {"history": self.history, "restore_snapshot": self.restore_snapshot}
         if self.source == "flatpak":
             extra["per_user"] = self.per_user
         return {
@@ -145,6 +152,17 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
     )
 
 
+def plan_from_reinstall(preview: ReinstallPreview, restore_snapshot: bool = False) -> Plan:
+    """The plan for a confirmed Reinstall: the one item the History named, the fingerprint of
+    what the Source offered, and whether the user ticked restoring the backup snapshot."""
+    entry = preview.entry
+    if preview.refused:
+        raise ValueError("a refused Reinstall never reaches the helper")
+    return Plan("reinstall", entry.source, RemovalMode.REMOVE, entry.items, (), preview.fingerprint,
+                per_user=entry.source == "flatpak" and bool(entry.details.get("per_user")),
+                history=entry.id, restore_snapshot=restore_snapshot and preview.snapshot_offered)
+
+
 def plan_from_repair(preview: RepairPreview) -> Plan:
     """The plan for a confirmed Repair: no items (it repairs the whole package system), only the fingerprint."""
     return Plan("repair", "apt", RemovalMode.REMOVE, (), (), preview.fingerprint)
@@ -178,9 +196,13 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     if action == "repair":
         if (source != "apt" or data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != []
                 or data["old_revisions"] != [] or data["steps"] != [] or "user_data" in data
-                or "per_user" in data):
+                or "per_user" in data or "history" in data or "restore_snapshot" in data):
             raise PlanRejected("A repair names no items.")
         return Plan(action, "apt", mode, (), (), _fingerprint(data))
+    if action == "reinstall":
+        return _reinstall(data, source, mode, snap, flatpak)
+    if "history" in data or "restore_snapshot" in data:
+        raise PlanRejected("Only a reinstall names a History record.")
     items = _refs(data["items"]) if flatpak else _names(data["items"], "items", snap=snap)
     if len(items) != 1:
         raise PlanRejected("A removal names exactly one item.")
@@ -197,6 +219,24 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected("Old revisions are named but their cleanup step is not ticked.")
     return Plan(action, source, mode, items, kept, _fingerprint(data), steps,
                 _user_data(data.get("user_data", [])), old_revisions, flatpak and data["per_user"])
+
+
+def _reinstall(data: dict, source: str, mode: RemovalMode, snap: bool, flatpak: bool) -> Plan:
+    """A Reinstall names one item and the History record of its removal, and nothing else: the
+    helper reads what it needs from that record and from the Source."""
+    history, restore = data.get("history"), data.get("restore_snapshot", False)
+    if (data["mode"] != "remove" or data["mark_explicit"] != [] or data["old_revisions"] != []
+            or data["steps"] != [] or "user_data" in data):
+        raise PlanRejected("A reinstall names one item and nothing else.")
+    if not (isinstance(history, str) and HISTORY_ID_RE.fullmatch(history)):
+        raise PlanRejected("A reinstall must name the History record of the removal it undoes.")
+    if type(restore) is not bool or (restore and not snap):
+        raise PlanRejected("Only a snap reinstall can restore a backup snapshot.")
+    items = _refs(data["items"]) if flatpak else _names(data["items"], "items", snap=snap)
+    if len(items) != 1:
+        raise PlanRejected("A reinstall names exactly one item.")
+    return Plan("reinstall", source, mode, items, (), _fingerprint(data), per_user=flatpak and data["per_user"],
+                history=history, restore_snapshot=restore)
 
 
 def _fingerprint(data: dict) -> str:
