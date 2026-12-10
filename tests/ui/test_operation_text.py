@@ -82,3 +82,16 @@ def test_each_phase_has_a_plain_description():
     assert phase_text("changing")
     assert phase_text("verifying")
     assert phase_text("something-new") == phase_text("preparing")
+
+
+def test_trashed_user_data_is_summarised_as_moved_to_trash():
+    text = result_text(Outcome(OutcomeKind.DONE, removed=("app",), trashed=("/home/u/.config/app",)))
+
+    assert text.description.endswith("Leftover User Data: moved to Trash; empty Trash to free it.")
+
+
+def test_a_folder_that_could_not_be_trashed_is_named():
+    text = result_text(Outcome(OutcomeKind.DONE, removed=("app",), trash_failed=("/home/u/.cache/app",)))
+
+    assert "Could not move to Trash: /home/u/.cache/app." in text.description
+    assert "moved to Trash" not in text.description.replace("Could not move to Trash", "")

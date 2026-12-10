@@ -30,7 +30,8 @@ def _kind_title(kind: str, items: str) -> str:
 
 
 def _step_name(name: str) -> str:
-    return {"keep": _("Keep unticked dependencies"), "remove": _("Remove")}.get(name, name)
+    return {"keep": _("Keep unticked dependencies"), "remove": _("Remove"),
+            "user_data": _("Move Leftover User Data to the Trash")}.get(name, name)
 
 
 def _status(entry: HistoryEntry) -> str:

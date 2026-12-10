@@ -36,3 +36,18 @@ def snapd(tmp_path):
     fake = FakeSnapd(tmp_path)
     yield fake
     fake.stop()
+
+
+@pytest.fixture
+def user_home():
+    """A fake home folder for Trash tests. Gio refuses to trash on a tmpfs such as /tmp, so
+    it lives inside the repository (a normal filesystem) and is removed afterwards."""
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    base = Path(__file__).resolve().parents[1] / ".karmel-test-tmp"
+    base.mkdir(exist_ok=True)
+    home = Path(tempfile.mkdtemp(prefix="home-", dir=base))
+    yield home
+    shutil.rmtree(home, ignore_errors=True)

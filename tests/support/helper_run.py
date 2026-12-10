@@ -82,12 +82,12 @@ def plan_json(plan: Plan | dict) -> bytes:
     return json.dumps(data).encode() + b"\n"
 
 
-def preview_plan(root, name: str, mode=RemovalMode.REMOVE, keep=frozenset()) -> Plan:
+def preview_plan(root, name: str, mode=RemovalMode.REMOVE, keep=frozenset(), user_data=()) -> Plan:
     """The plan the window would send for this Removal: made from a real Preview."""
     backend = AptBackend(root)
     item = next(i for i in backend.list_items() if i.name == name)
     preview = plan_removal(backend, item, mode, frozenset(keep), machine=MachineFacts())
-    return plan_from_preview(preview)
+    return plan_from_preview(preview, user_data)
 
 
 def valid_plan(root, name="app") -> dict:

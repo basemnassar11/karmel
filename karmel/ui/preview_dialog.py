@@ -278,9 +278,13 @@ class PreviewDialog(Adw.Dialog):
         self._op_progress.set_fraction(0)
         self._stack.set_visible_child_name("operating")
         self._operation = OperationWorker(
-            self._launcher, plan_from_preview(preview),
+            self._launcher, plan_from_preview(preview, self._ticked_leftovers(preview)),
             on_event=self._on_operation_event, on_done=self._on_operation_done)
         self._operation.start()
+
+    def _ticked_leftovers(self, preview: Preview) -> list[Path]:
+        """The Leftover User Data left ticked on screen, which the helper moves to the Trash."""
+        return [e.path for e in preview.leftover_user_data if self._leftover_ticks.get(e.path, e.ticked)]
 
     def _on_operation_event(self, event: dict) -> None:
         if event["event"] == "phase":
