@@ -1,0 +1,8 @@
+// Installed only inside the disposable test VM: lets the test user run Karmel's
+// actions through the real pkexec without a password prompt, so the scenarios
+// exercise pkexec and the helper's real production path.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "karmel-test" && action.id.indexOf("io.github.basemnassar11.Karmel.") == 0) {
+        return polkit.Result.YES;
+    }
+});

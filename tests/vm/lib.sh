@@ -1,0 +1,49 @@
+# Shared by the scenarios; they run inside the VM as root and `source` this file.
+# A scenario exits non-zero (through `fail`) when a check does not hold.
+# Scenarios share one VM, so each uses package names of its own and removes what it adds.
+set -euo pipefail
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+chown karmel-test "$WORK"  # the unprivileged test user writes the plan here
+HELPER=/usr/libexec/karmel/karmel-helper
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+is_installed() { [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null || true)" = installed ]; }
+assert_installed() { is_installed "$1" || fail "$1 should be installed"; }
+assert_absent() { ! is_installed "$1" || fail "$1 should not be installed"; }
+is_auto() { apt-mark showauto "$1" | grep -qx "$1"; }
+
+# build_deb NAME [DEPENDS]: a tiny deb in $WORK/NAME.deb that owns /usr/share/NAME/file.
+build_deb() {
+    local name=$1 depends=${2:-} dir="$WORK/pkg-$1"
+    mkdir -p "$dir/DEBIAN" "$dir/usr/share/$name"
+    echo "$name" > "$dir/usr/share/$name/file"
+    {
+        printf 'Package: %s\nVersion: 1.0\nArchitecture: all\nMaintainer: Karmel VM test <test@example.invalid>\n' "$name"
+        [ -z "$depends" ] || printf 'Depends: %s\n' "$depends"
+        printf 'Description: Karmel VM test package\n'
+    } > "$dir/DEBIAN/control"
+    dpkg-deb --build "$dir" "$WORK/$name.deb" >/dev/null
+}
+
+# make_plan NAME: confirm the Preview of removing NAME as the test user.
+# Writes $WORK/plan.json; prints the Orphaned Dependencies the Preview listed.
+make_plan() {
+    runuser -u karmel-test -- env PYTHONPATH=/usr/lib/karmel PYTHONDONTWRITEBYTECODE=1 \
+        python3 /srv/karmel-vm/make_plan.py "$1" "$WORK/plan.json"
+}
+
+# run_helper: send $WORK/plan.json through the real pkexec to the installed helper, as the
+# test user. Leaves the JSON lines in $WORK/events and sets HELPER_EXIT.
+run_helper() {
+    HELPER_EXIT=0
+    runuser -u karmel-test -- pkexec --disable-internal-agent "$HELPER" remove \
+        < "$WORK/plan.json" > "$WORK/events" || HELPER_EXIT=$?
+}
+
+# last_event_status: the "status" of the helper's final result line.
+last_event_status() {
+    python3 -c 'import json,sys; print([json.loads(l) for l in open(sys.argv[1]) if l.strip()][-1]["status"])' "$WORK/events"
+}
