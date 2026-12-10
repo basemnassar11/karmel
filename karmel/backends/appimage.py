@@ -9,7 +9,8 @@ from pathlib import Path
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
 from karmel.backends.filefacts import read_file_facts
 from karmel.backends.privileges import started_by
-from karmel.core.model import InstalledItem, Source
+from karmel.backends.file_removal import FilePlanner
+from karmel.core.model import InstalledItem, Simulation, Source
 
 # Folders under home that are always scanned; the user adds more in preferences.
 DEFAULT_FOLDERS = ("Applications", "Downloads", ".local/bin")
@@ -73,8 +74,11 @@ class AppImageBackend(SourceBackend):
                 progress(done + 1, len(folders))
         return items
 
-    def simulate(self, item: InstalledItem):
-        raise NotImplementedError("AppImage simulation arrives with the Preview ticket")
+    def simulate(self, item, mode, keep=frozenset(), progress=None, cancelled=None) -> Simulation:
+        # The mode changes nothing here: it only picks which Leftover User Data is pre-ticked.
+        path = str(item.file_facts.path)
+        return FilePlanner(self._root, self._home).plan(
+            [Path(path)], lambda program: program == path, home_only=True)
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("AppImage execution arrives with the Removal ticket")

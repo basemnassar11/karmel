@@ -18,6 +18,7 @@ _STEP_TITLES = {
     CleanupKind.UNUSED_PACKAGES: _("Remove unused packages"),
     CleanupKind.LEFTOVER_CONFIG: _("Remove leftover configuration"),
     CleanupKind.PACKAGE_CACHE: _("Clear the package cache"),
+    CleanupKind.LAUNCHERS_AND_ICONS: _("Remove its launcher, autostart entry and unused icons"),
 }
 
 
@@ -41,8 +42,18 @@ def confirm_text(preview: Preview) -> ConfirmText:
 
 
 def refusal_lines(preview: Preview) -> list[str]:
-    """One plain-language line per Protected Item the Removal would take."""
+    """One plain-language line per Protected Item the Removal would take, or why it cannot go."""
+    if preview.cannot_remove:
+        return [preview.cannot_remove]
     return [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
+
+
+def file_lines(preview: Preview) -> list[str]:
+    """One line per file or directory the item itself is, saying whether it goes to the Trash."""
+    return [
+        f"{f.path} " + (_("(moved to Trash; empty Trash to free it)") if f.to_trash else _("(deleted)"))
+        for f in preview.files
+    ]
 
 
 def space_text(preview: Preview) -> str:

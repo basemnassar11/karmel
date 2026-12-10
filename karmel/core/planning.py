@@ -65,9 +65,14 @@ def plan_removal(
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
         warnings=warnings,
+        files=sim.files,
+        cleanup_files=sim.cleanup_files,
+        refresh_caches=sim.refresh_caches,
+        cannot_remove=sim.cannot_remove,
         leftover_user_data=(
             find_leftover_user_data(item, inventory, home, mode) if home else ()),
-        cleanup_steps=_cleanup_steps(sim, machine) if item.source is Source.APT else (),
+        cleanup_steps=(
+            _cleanup_steps(sim, machine) if item.source is Source.APT else _file_cleanup_steps(sim)),
     )
 
 
@@ -83,6 +88,14 @@ def _cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep,
                     protected.check(sim.leftover_config, machine)),
         CleanupStep(CleanupKind.PACKAGE_CACHE, sim.cached_files),
     )
+
+
+def _file_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
+    """AppImage and Manual Install: one step for the launcher, autostart entry and icons."""
+    if not sim.cleanup_files:
+        return ()
+    return (CleanupStep(CleanupKind.LAUNCHERS_AND_ICONS,
+                        tuple(CleanupEntry(str(f.path), f.size) for f in sim.cleanup_files)),)
 
 
 def _metapackage_warning(name: str, apps: int) -> str:

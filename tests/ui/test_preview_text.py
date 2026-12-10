@@ -2,9 +2,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from karmel.core.model import (
-    CleanupEntry, CleanupKind, CleanupStep, InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
+    CleanupEntry, CleanupKind, CleanupStep, FileRemoval, InstalledItem, LeftoverEntry, Preview,
+    ProtectedHit, RemovalMode, Source,
 )
-from karmel.ui.preview_text import cleanup_step_text, confirm_text, leftover_text, refusal_lines, space_text
+from karmel.ui.preview_text import (
+    cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines, space_text,
+)
 
 
 def item(name):
@@ -57,6 +60,26 @@ def test_leftover_user_data_row_shows_the_full_path_and_size():
     entry = LeftoverEntry(Path("/home/me/.config/app"), 2048, ticked=False)
 
     assert leftover_text(entry) == ("/home/me/.config/app", "2.0\u00a0kB")
+
+
+def test_unremovable_item_is_refused_with_its_reason():
+    stuck = replace(preview(), cannot_remove="Can't be removed safely: no record of what it installed")
+
+    assert refusal_lines(stuck) == ["Can't be removed safely: no record of what it installed"]
+    assert confirm_text(stuck).sensitive is False
+
+
+def test_file_lines_say_what_is_trashed_and_what_is_deleted():
+    p = replace(
+        preview(),
+        files=(FileRemoval(Path("/home/me/Applications/A.AppImage"), 10, to_trash=True),
+               FileRemoval(Path("/opt/a"), 10, to_trash=False)),
+    )
+
+    assert file_lines(p) == [
+        "/home/me/Applications/A.AppImage (moved to Trash; empty Trash to free it)",
+        "/opt/a (deleted)",
+    ]
 
 
 def test_cleanup_step_row_counts_what_it_removes_and_the_size():

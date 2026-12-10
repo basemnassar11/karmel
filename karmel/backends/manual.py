@@ -12,9 +12,11 @@ from pathlib import Path
 from karmel.backends.appimage import is_appimage
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
 from karmel.backends.desktop_entry import exec_program, is_visible, read_entry
-from karmel.backends.filefacts import read_file_facts
+from karmel.backends.filefacts import path_size, read_file_facts
 from karmel.backends.privileges import combine, shipped_inside, started_by
-from karmel.core.model import InstalledItem, ShippedPrivileges, Source
+from karmel.backends.file_removal import FilePlanner
+from karmel.core.model import InstalledItem, ShippedPrivileges, Simulation, Source
+from karmel.i18n import _
 
 # Under /usr/local: files in these are tools; any other directory not listed
 # in _USR_LOCAL_STANDARD (such as /usr/local/go) is a whole installed program.
@@ -64,7 +66,7 @@ class ManualInstallBackend(SourceBackend):
                     name=name,
                     version="",
                     source=Source.MANUAL,
-                    installed_size=_size(path, st),
+                    installed_size=path_size(path, st),
                     explicitly_installed=True,
                     has_visible_launcher=visible,
                     launcher_ids=(name,) if entry else (),
@@ -131,8 +133,21 @@ class ManualInstallBackend(SourceBackend):
                     owned.add("/".join(line.split("/")[:3]) if line.startswith("/opt/") else line)
         return owned
 
-    def simulate(self, item: InstalledItem):
-        raise NotImplementedError("Manual Install simulation arrives with the Preview ticket")
+    def simulate(self, item, mode, keep=frozenset(), progress=None, cancelled=None) -> Simulation:
+        """/opt/<dir> goes as one directory, an unowned launcher by itself; /usr/local never.
+
+        The mode changes nothing here. A bundled uninstall script is not looked for.
+        """
+        owned = self._package_owned()
+        planner = FilePlanner(self._root, self._home, lambda p: self._logical(p) in owned)
+        path = Path(item.file_facts.path)
+        if path.parent in planner.launcher_dirs and path.suffix == ".desktop":
+            return planner.plan([path], lambda program: False)
+        if path.parent == self._root / "opt" and path.is_dir() and not path.is_symlink():
+            logical = self._logical(path)
+            return planner.plan(
+                [path], lambda program: program == logical or program.startswith(logical + "/"))
+        return Simulation(cannot_remove=_("Can't be removed safely: no record of what it installed"))
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("Manual Install execution arrives with the Removal ticket")
@@ -167,16 +182,3 @@ def _launched_from(directory: Path, programs: list[tuple[str, bool]]) -> bool:
 def _launches_appimage(entry: dict[str, str]) -> bool:
     program = exec_program(entry)
     return bool(program) and Path(program).is_file() and is_appimage(Path(program))
-
-
-def _size(path: Path, st: os.stat_result) -> int:
-    if not path.is_dir() or path.is_symlink():
-        return st.st_size
-    total = 0
-    for dirpath, _dirs, files in os.walk(path):  # os.walk does not follow symlinked dirs
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(dirpath, name)).st_size
-            except OSError:
-                pass
-    return total
