@@ -25,7 +25,8 @@ class KarmelApp(Adw.Application):
         GLib.set_application_name(_("Karmel"))
 
     def do_activate(self):
-        window = MainWindow(application=self, backends=[AptBackend(), SnapBackend()])
+        window = MainWindow(application=self, backends=[AptBackend(), SnapBackend()],
+                            verify_checksums=not self._smoke_test)
         if self._smoke_test:
             # Startup smoke test: report once the window is on screen, then quit.
             window.connect("map", self._smoke_quit)

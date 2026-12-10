@@ -10,6 +10,18 @@ def apt_root(tmp_path):
 
 
 @pytest.fixture
+def tool_root(apt_root):
+    """A built APT root whose package `tool` 1.0 has real files and checksums."""
+    apt_root.add_installed("tool", "1.0")
+    apt_root.add_payload(
+        "tool",
+        {"/usr/bin/tool": b"binary", "/usr/share/tool/data": b"data", "/etc/tool.conf": b"default"},
+        conffiles=("/etc/tool.conf",),
+    )
+    return apt_root.build()
+
+
+@pytest.fixture
 def snapd(tmp_path):
     """A fake snapd on a Unix socket; add snaps, then call .start()."""
     from tests.support.fake_snapd import FakeSnapd
