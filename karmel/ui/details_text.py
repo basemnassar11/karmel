@@ -20,7 +20,7 @@ def sort_label(key: SortKey) -> str:
 
 def details(item: InstalledItem) -> list[tuple[str, str]]:
     """(label, value) rows for the details pane; the icon is drawn separately."""
-    when = item.installed_or_updated
+    when = item.installed_date
     date = (
         GLib.DateTime.new_from_unix_local(int(when.timestamp())).format("%-d %b %Y")
         if when else _("Unknown")

@@ -108,7 +108,7 @@ def test_details_facts_are_reported(apt_root):
 
     assert item.description == "Text editor"
     assert item.icon == "org.gnome.gedit"
-    assert item.installed_or_updated == datetime(2025, 3, 4, 12, 0, tzinfo=timezone.utc)
+    assert item.installed_date == datetime(2025, 3, 4, 12, 0, tzinfo=timezone.utc)
 
 
 def test_missing_details_facts_stay_empty(apt_root):
@@ -116,5 +116,5 @@ def test_missing_details_facts_stay_empty(apt_root):
 
     (item,) = AptBackend(apt_root.build()).list_items()
 
-    assert item.icon is None
+    assert item.icon == ""
     assert item.trust_rating is None

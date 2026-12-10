@@ -53,8 +53,8 @@ class AptBackend(SourceBackend):
             has_visible_launcher=launcher is not None,
             in_os_install=pkg.name in initial,
             description=pkg.installed.summary,
-            icon=_desktop_icon(launcher) if launcher else None,
-            installed_or_updated=_mtime(listing),
+            icon=_desktop_icon(launcher) if launcher else "",
+            installed_date=_mtime(listing),
         )
 
     def _initial_packages(self) -> set[str]:
@@ -116,15 +116,15 @@ def _is_visible_launcher(desktop_file: Path) -> bool:
     return True
 
 
-def _desktop_icon(desktop_file: Path) -> str | None:
+def _desktop_icon(desktop_file: Path) -> str:
     in_entry = False
     for line in desktop_file.read_text(errors="replace").splitlines():
         line = line.strip()
         if line.startswith("["):
             in_entry = line == "[Desktop Entry]"
         elif in_entry and line.startswith("Icon="):
-            return line[5:].strip() or None
-    return None
+            return line[5:].strip()
+    return ""
 
 
 def _mtime(path: Path | None) -> datetime | None:

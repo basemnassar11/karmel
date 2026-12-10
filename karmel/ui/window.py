@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from gi.repository import Adw, Gio, GObject, Gtk
 
 from karmel.core.browse import SortKey, View, browse, ratings_available
@@ -9,7 +11,7 @@ from karmel.core.inventory import Inventory
 from karmel.core.model import InstalledItem, Source, TrustRating
 from karmel.i18n import _
 from karmel.ui.details_text import details, sort_label
-from karmel.ui.row_text import describe
+from karmel.ui.row_text import describe, unavailable_notice
 from karmel.ui.scan_worker import ScanWorker
 
 
@@ -46,6 +48,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         view = Adw.ToolbarView()
         view.add_top_bar(header)
+        self._banner = Adw.Banner()
+        view.add_top_bar(self._banner)
         view.add_top_bar(self._build_controls())
         view.set_content(self._split)
         self.set_content(view)
@@ -163,10 +167,11 @@ class MainWindow(Adw.ApplicationWindow):
         if selected is None:
             return
         item = selected.item
-        if item.icon and item.icon.startswith("/"):
+        if os.path.isfile(item.icon):  # a file path; snapd's "/v2/icons/..." is not one
             self._icon.set_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(item.icon)))
         else:
-            self._icon.set_from_icon_name(item.icon or "application-x-executable")
+            self._icon.set_from_icon_name(
+                item.icon if item.icon and not item.icon.startswith("/") else "application-x-executable")
         while child := self._facts.get_first_child():
             self._facts.remove(child)
         for row, (label, value) in enumerate(details(item)):
@@ -199,6 +204,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._trust.set_sensitive(rated)
         self._trust.set_tooltip_text(None if rated else _("Trust ratings are not available yet"))
         self._refresh()
+        notice = unavailable_notice(inventory.unavailable)
+        self._banner.set_title(notice)
+        self._banner.set_revealed(bool(notice))
         self._stack.set_visible_child_name("list")
 
     def _show_message(self, title: str, description: str) -> None:

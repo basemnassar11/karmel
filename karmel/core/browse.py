@@ -27,6 +27,12 @@ class View:
     descending: bool = False
 
 
+def _utc(when: datetime | None) -> datetime:
+    if when is None:
+        return _UNKNOWN_DATE
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
 def ratings_available(items: Iterable[InstalledItem]) -> bool:
     """The Trust Rating filter is inactive until some item has a rating."""
     return any(i.trust_rating is not None for i in items)
@@ -43,6 +49,6 @@ def browse(items: Iterable[InstalledItem], view: View) -> list[InstalledItem]:
     keys = {
         SortKey.NAME: lambda i: i.name.casefold(),
         SortKey.SIZE: lambda i: i.installed_size,
-        SortKey.DATE: lambda i: i.installed_or_updated or _UNKNOWN_DATE,
+        SortKey.DATE: lambda i: _utc(i.installed_date),
     }
     return sorted(kept, key=keys[view.sort], reverse=view.descending)

@@ -14,7 +14,7 @@ def item(name, source=Source.APT, size=100, date=None, description="", trust=Non
     return InstalledItem(
         name=name, version="1.0", source=source, installed_size=size,
         explicitly_installed=True, description=description,
-        installed_or_updated=date, trust_rating=trust,
+        installed_date=date, trust_rating=trust,
     )
 
 
@@ -68,7 +68,7 @@ def test_sort_by_size_and_reverse(fixture_inventory):
     assert names(desc) == ["firefox", "htop", "vlc", "Tool.AppImage", "Calc"]
 
 
-def test_sort_by_installed_or_updated_puts_unknown_dates_first_ascending(fixture_inventory):
+def test_sort_by_installed_date_puts_unknown_dates_first_ascending(fixture_inventory):
     asc = browse(fixture_inventory, View(sort=SortKey.DATE))
     assert names(asc) == ["Tool.AppImage", "Calc", "htop", "vlc", "firefox"]
     desc = browse(fixture_inventory, View(sort=SortKey.DATE, descending=True))

@@ -35,6 +35,19 @@ class TrustRating(enum.Enum):
 
 
 @dataclass(frozen=True)
+class SnapFacts:
+    """What snapd reports that later Trust rules need (empty strings mean unknown)."""
+
+    snap_type: str  # app, base, os, snapd, kernel, gadget
+    base: str
+    confinement: str  # strict, classic, devmode
+    devmode: bool
+    publisher_validation: str  # verified, starred, unproven; "" without a publisher
+    store_signed: bool  # False for side-loaded snaps (no snap-id or publisher)
+    connected_interfaces: tuple[str, ...]  # interfaces this snap's plugs are connected on
+
+
+@dataclass(frozen=True)
 class InstalledItem:
     """One unit installed by exactly one Source, with the facts backends report."""
 
@@ -46,8 +59,11 @@ class InstalledItem:
     # Facts for Application classification; the core decides what they mean.
     has_visible_launcher: bool = False
     in_os_install: bool = False  # present in the installer's initial package status
-    # Details-pane facts.
+    # Shown in the list when the Source knows them.
     description: str = ""
-    icon: str | None = None  # themed icon name, or an absolute file path
-    installed_or_updated: datetime | None = None  # timezone-aware; None when the Source can't say
+    installed_date: datetime | None = None  # "Installed or updated"; timezone-aware
+    icon: str = ""  # themed icon name or absolute file path; "" when unknown
+    revision: str = ""
+    channel: str = ""
+    snap: SnapFacts | None = None  # set for Snap items only
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
