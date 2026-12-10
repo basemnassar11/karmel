@@ -94,3 +94,17 @@ def test_a_skipped_cleanup_step_gives_the_reason():
 
     assert cleanup_step_text(step) == (
         "Remove unused packages", "Skipped. sudo: It lets administrators run commands.")
+
+
+def test_a_runtime_still_in_use_is_refused_naming_the_apps_that_use_it():
+    runtime = replace(preview(), item=item("org.example.Platform"), in_use_by=(item("a.One"), item("a.Two")))
+
+    assert confirm_text(runtime).sensitive is False
+    assert refusal_lines(runtime) == [
+        "org.example.Platform is still used by a.One, a.Two. Remove those first."]
+
+
+def test_the_unused_runtimes_step_has_its_own_title():
+    step = CleanupStep(CleanupKind.UNUSED_RUNTIMES, (CleanupEntry("rt.A", 2048),))
+
+    assert cleanup_step_text(step) == ("Remove unused runtimes", "1 item, 2.0\u00a0kB")

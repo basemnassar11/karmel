@@ -61,6 +61,7 @@ def plan_removal(
         orphaned_dependencies=sim.orphaned_dependencies,
         kept_dependencies=sim.kept_dependencies,
         dependent_items=sim.dependent_items,
+        in_use_by=sim.in_use_by,
         space_freed=sim.space_freed,
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
@@ -71,8 +72,9 @@ def plan_removal(
         cannot_remove=sim.cannot_remove,
         leftover_user_data=(
             find_leftover_user_data(item, inventory, home, mode) if home else ()),
-        cleanup_steps=(
-            _cleanup_steps(sim, machine) if item.source is Source.APT else _file_cleanup_steps(sim)),
+        cleanup_steps=(_cleanup_steps(sim, machine) if item.source is Source.APT
+                       else _flatpak_cleanup_steps(sim, machine) if item.source is Source.FLATPAK
+                       else _file_cleanup_steps(sim)),
     )
 
 
@@ -96,6 +98,11 @@ def _file_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
         return ()
     return (CleanupStep(CleanupKind.LAUNCHERS_AND_ICONS,
                         tuple(CleanupEntry(str(f.path), f.size) for f in sim.cleanup_files)),)
+
+
+def _flatpak_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
+    entries = tuple(CleanupEntry(i.name, i.installed_size) for i in sim.unused_refs)
+    return (CleanupStep(CleanupKind.UNUSED_RUNTIMES, entries, protected.check(sim.unused_refs, machine)),)
 
 
 def _metapackage_warning(name: str, apps: int) -> str:

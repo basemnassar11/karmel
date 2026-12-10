@@ -12,7 +12,8 @@ from gi.repository import GLib
 
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
 from karmel.core.model import (
-    FlatpakFacts, FlatpakKind, FlatpakPermissions, InstalledItem, Source,
+    FlatpakFacts, FlatpakKind, FlatpakPermissions, InstalledItem, RemovalMode,
+    Simulation, Source,
 )
 
 VERIFIED_KEY = "flathub::verification::verified"
@@ -101,11 +102,64 @@ class FlatpakBackend(SourceBackend):
             flatpak=facts,
         )
 
-    def simulate(self, item: InstalledItem):
-        raise NotImplementedError("Flatpak simulation arrives with the Preview ticket")
+    def simulate(self, item, mode: RemovalMode, keep=frozenset(), progress=None, cancelled=None):
+        """Flatpak removal is a plain uninstall: the mode and `keep` change nothing here."""
+        inst, ref = self._find(item)
+        catalogs: dict[tuple, dict[str, bool]] = {}
+        users = [self._item(inst, r, catalogs) for r in _apps_using(inst, ref)]
+        return Simulation(
+            space_freed=item.installed_size, in_use_by=tuple(users),
+            unused_refs=self._unused_refs(inst, ref, catalogs))
+
+    def _unused_refs(self, inst, removed, catalogs) -> tuple[InstalledItem, ...]:
+        """Unused refs in the removed ref's own installation, as if it were already gone."""
+        options = GLib.Variant("a{sv}", {"exclude-refs": GLib.Variant("as", [removed.format_ref()])})
+        return tuple(self._item(inst, r, catalogs)
+                     for r in inst.list_unused_refs_with_options(None, None, options))
+
+    def _find(self, item: InstalledItem):
+        """The installation and ref behind a Flatpak item."""
+        facts = item.flatpak
+        for inst in self._installations():
+            if inst.get_is_user() == facts.per_user:
+                for ref in inst.list_installed_refs():
+                    if ref.format_ref() == facts.ref:
+                        return inst, ref
+        raise LookupError(f"{facts.ref} is not installed")
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("Flatpak execution arrives with the Removal ticket")
+
+
+def _needs(ref) -> set[str]:
+    """Refs a ref's metadata names: an app's runtime and sdk, or what an extension extends."""
+    keyfile = GLib.KeyFile()
+    try:
+        keyfile.load_from_bytes(ref.load_metadata(), GLib.KeyFileFlags.NONE)
+    except GLib.Error:
+        return set()
+    found = set()
+    for group, key, prefix in (("Application", "runtime", "runtime/"),
+                               ("Application", "sdk", "runtime/"), ("ExtensionOf", "ref", "")):
+        try:
+            found.add(prefix + keyfile.get_string(group, key))
+        except GLib.Error:
+            pass
+    return found
+
+
+def _apps_using(inst, ref) -> list:
+    """Installed apps in the same installation that run on this runtime.
+
+    An extension counts as used by whatever uses the ref it extends.
+    ponytail: one level only; an extension of an extension is not followed.
+    """
+    if ref.get_kind().value_nick == "app":
+        return []
+    wanted = {ref.format_ref()} | _needs(ref)
+    return [r for r in inst.list_installed_refs()
+            if r.get_kind().value_nick == "app"
+            and (r.format_ref() in wanted or wanted & _needs(r))]
 
 
 def _read_metadata(ref) -> tuple[FlatpakPermissions, bool]:

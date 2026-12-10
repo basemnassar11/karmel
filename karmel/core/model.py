@@ -206,6 +206,8 @@ class Simulation:
     kept_dependencies: orphans the caller asked to keep; they stay, marked
         Explicitly Installed.
     dependent_items: other Installed Items that would be removed because they need the item.
+    in_use_by: Installed Items that still use the item (a Flatpak runtime an app runs on):
+        any one refuses the Removal.
     """
 
     orphaned_dependencies: tuple[InstalledItem, ...] = ()
@@ -221,6 +223,9 @@ class Simulation:
     unused_packages: tuple[InstalledItem, ...] = ()  # autoremovable before this Operation
     leftover_config: tuple[InstalledItem, ...] = ()  # in dpkg's "rc" state before this Operation
     cached_files: tuple[CleanupEntry, ...] = ()  # downloaded package files
+    in_use_by: tuple[InstalledItem, ...] = ()
+    # Flatpak's Cleanup Step candidate: runtimes and extensions no app uses once the item is gone.
+    unused_refs: tuple[InstalledItem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -241,12 +246,13 @@ class LeftoverEntry:
 
 
 class CleanupKind(enum.Enum):
-    """The APT Cleanup Steps, in the order the Preview lists them."""
+    """The Cleanup Steps, in the order the Preview lists them."""
 
     UNUSED_PACKAGES = "Unused Packages"
     LEFTOVER_CONFIG = "Leftover configuration"
     PACKAGE_CACHE = "Package cache"
     LAUNCHERS_AND_ICONS = "Launchers and icons"  # AppImage and Manual Install
+    UNUSED_RUNTIMES = "Unused runtimes"  # Flatpak
 
 
 @dataclass(frozen=True)
@@ -280,6 +286,7 @@ class Preview:
     """The simulated result of a Removal, shown before anything changes.
 
     protected_hits: Protected Items the Removal would take; any hit refuses it.
+    in_use_by: Installed Items that still use the item; any one refuses it too.
     warnings: plain-language cautions the user reads before confirming.
     """
 
@@ -297,10 +304,11 @@ class Preview:
     refresh_caches: bool = False
     cannot_remove: str = ""
     cleanup_steps: tuple[CleanupStep, ...] = ()
+    in_use_by: tuple[InstalledItem, ...] = ()
 
     @property
     def refused(self) -> bool:
-        return bool(self.protected_hits) or bool(self.cannot_remove)
+        return bool(self.protected_hits or self.in_use_by or self.cannot_remove)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:

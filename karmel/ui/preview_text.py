@@ -19,6 +19,7 @@ _STEP_TITLES = {
     CleanupKind.LEFTOVER_CONFIG: _("Remove leftover configuration"),
     CleanupKind.PACKAGE_CACHE: _("Clear the package cache"),
     CleanupKind.LAUNCHERS_AND_ICONS: _("Remove its launcher, autostart entry and unused icons"),
+    CleanupKind.UNUSED_RUNTIMES: _("Remove unused runtimes"),
 }
 
 
@@ -42,10 +43,16 @@ def confirm_text(preview: Preview) -> ConfirmText:
 
 
 def refusal_lines(preview: Preview) -> list[str]:
-    """One plain-language line per Protected Item the Removal would take, or why it cannot go."""
+    """One plain-language line per Protected Item the Removal would take, or why it cannot go,
+    and one naming what still uses the item."""
     if preview.cannot_remove:
         return [preview.cannot_remove]
-    return [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
+    lines = [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
+    if preview.in_use_by:
+        users = ", ".join(i.name for i in preview.in_use_by)
+        lines.append(_("{name} is still used by {users}. Remove those first.").format(
+            name=preview.item.name, users=users))
+    return lines
 
 
 def file_lines(preview: Preview) -> list[str]:
