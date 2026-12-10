@@ -1,0 +1,96 @@
+import pytest
+
+from karmel.backends.apt import AptBackend
+from karmel.backends.base import ScanCancelled
+from karmel.core.model import Source
+from tests.support.apt_root import desktop_entry
+
+
+def test_lists_installed_item_facts(apt_root):
+    apt_root.add_installed("htop", "3.3.0-4", installed_size_kb=400)
+    backend = AptBackend(apt_root.build())
+
+    (item,) = backend.list_items()
+
+    assert item.name == "htop"
+    assert item.version == "3.3.0-4"
+    assert item.source is Source.APT
+    assert item.installed_size == 400 * 1024
+    assert item.explicitly_installed is True
+
+
+def test_dependency_is_not_explicitly_installed(apt_root):
+    apt_root.add_installed("libfoo1", auto=True)
+    apt_root.add_installed("htop")
+
+    items = {i.name: i for i in AptBackend(apt_root.build()).list_items()}
+
+    assert items["libfoo1"].explicitly_installed is False
+    assert items["htop"].explicitly_installed is True
+
+
+def test_removed_package_with_leftover_config_is_not_listed(apt_root):
+    apt_root.add_installed("htop")
+    root = apt_root.build()
+    status = root / "var/lib/dpkg/status"
+    status.write_text(
+        status.read_text().replace("Status: install ok installed",
+                                   "Status: deinstall ok config-files")
+    )
+
+    assert AptBackend(root).list_items() == []
+
+
+def test_visible_launcher_is_reported(apt_root):
+    apt_root.add_installed("gedit", launcher=desktop_entry())
+    apt_root.add_installed("hidden-helper", launcher=desktop_entry(no_display=True))
+    apt_root.add_installed("htop")
+
+    items = {i.name: i for i in AptBackend(apt_root.build()).list_items()}
+
+    assert items["gedit"].has_visible_launcher is True
+    assert items["hidden-helper"].has_visible_launcher is False
+    assert items["htop"].has_visible_launcher is False
+
+
+def test_packages_in_the_installers_initial_status_are_flagged(apt_root):
+    apt_root.add_installed("bash", in_os_install=True)
+    apt_root.add_installed("htop")
+
+    items = {i.name: i for i in AptBackend(apt_root.build()).list_items()}
+
+    assert items["bash"].in_os_install is True
+    assert items["htop"].in_os_install is False
+
+
+def test_listing_reports_progress(apt_root):
+    for n in ("a", "b", "c"):
+        apt_root.add_installed(n)
+    seen = []
+
+    AptBackend(apt_root.build()).list_items(progress=lambda d, t: seen.append((d, t)))
+
+    assert seen == [(1, 3), (2, 3), (3, 3)]
+
+
+def test_listing_can_be_cancelled(apt_root):
+    for n in ("a", "b", "c"):
+        apt_root.add_installed(n)
+
+    with pytest.raises(ScanCancelled):
+        AptBackend(apt_root.build()).list_items(cancelled=lambda: True)
+
+
+def test_simulate_and_execute_are_not_implemented_yet(apt_root):
+    apt_root.add_installed("htop")
+    backend = AptBackend(apt_root.build())
+    (item,) = backend.list_items()
+
+    with pytest.raises(NotImplementedError):
+        backend.simulate(item)
+    with pytest.raises(NotImplementedError):
+        backend.execute(item)
+
+
+def test_backend_is_unavailable_without_a_dpkg_database(tmp_path):
+    assert AptBackend(tmp_path).is_available() is False

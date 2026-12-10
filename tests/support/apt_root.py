@@ -1,0 +1,142 @@
+"""Build a fixture APT root: a fake machine's dpkg state in a temp dir.
+
+The real APT backend (python-apt) is pointed at the result, so apt's actual
+code runs with no root and no change to the real system. Describe a system
+state with the add_* methods, then call build() to get the root path.
+"""
+
+from __future__ import annotations
+
+import gzip
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ARCH = "amd64"
+_SUITE = "noble"
+_LISTS_FILE = f"fixture.test_ubuntu_dists_{_SUITE}_main_binary-{ARCH}_Packages"
+
+
+@dataclass
+class _Package:
+    name: str
+    version: str
+    installed_size_kb: int
+    section: str
+    priority: str
+    essential: bool
+    depends: str
+    description: str
+
+
+@dataclass
+class AptRoot:
+    path: Path
+    _installed: list[_Package] = field(default_factory=list)
+    _available: list[_Package] = field(default_factory=list)
+    _auto: set[str] = field(default_factory=set)
+    _initial: set[str] = field(default_factory=set)
+    _files: dict[str, list[str]] = field(default_factory=dict)
+    _desktop: dict[str, str] = field(default_factory=dict)
+
+    def add_installed(
+        self,
+        name: str,
+        version: str = "1.0",
+        *,
+        installed_size_kb: int = 100,
+        auto: bool = False,
+        in_os_install: bool = False,
+        section: str = "misc",
+        priority: str = "optional",
+        essential: bool = False,
+        depends: str = "",
+        description: str = "A fixture package",
+        launcher: str | None = None,
+    ) -> None:
+        """Add a package to the dpkg status file.
+
+        auto: pulled in as a dependency (listed in apt's extended_states).
+        in_os_install: present in the installer's initial package status.
+        launcher: the text of the package's .desktop file, installed under
+        /usr/share/applications (see desktop_entry()).
+        """
+        self._installed.append(
+            _Package(name, version, installed_size_kb, section, priority,
+                     essential, depends, description)
+        )
+        if auto:
+            self._auto.add(name)
+        if in_os_install:
+            self._initial.add(name)
+        if launcher is not None:
+            app = f"/usr/share/applications/{name}.desktop"
+            self._files[name] = ["/usr", "/usr/share", app]
+            self._desktop[app] = launcher
+
+    def add_available(self, name: str, version: str, *, depends: str = "") -> None:
+        """Add a package to the repository's Packages list (not installed)."""
+        self._available.append(
+            _Package(name, version, 100, "misc", "optional", False, depends,
+                     "A fixture package")
+        )
+
+    def build(self) -> Path:
+        root = self.path
+        for d in ("etc/apt", "var/lib/dpkg/info", "var/lib/apt/lists",
+                  "var/log/installer", "usr/share/applications"):
+            (root / d).mkdir(parents=True, exist_ok=True)
+        (root / "etc/apt/apt.conf").write_text(
+            f'APT::Architecture "{ARCH}";\nAPT::Architectures {{ "{ARCH}"; }};\n'
+        )
+        (root / "etc/apt/sources.list").write_text(
+            f"deb [trusted=yes] http://fixture.test/ubuntu {_SUITE} main\n"
+        )
+        (root / "var/lib/dpkg/status").write_text(
+            "".join(_stanza(p, installed=True) for p in self._installed)
+        )
+        (root / "var/lib/apt/lists" / _LISTS_FILE).write_text(
+            "".join(_stanza(p, installed=False) for p in self._available)
+        )
+        (root / "var/lib/apt/extended_states").write_text(
+            "".join(f"Package: {n}\nArchitecture: {ARCH}\nAuto-Installed: 1\n\n"
+                    for n in sorted(self._auto))
+        )
+        initial = "".join(
+            _stanza(p, installed=True) for p in self._installed if p.name in self._initial
+        )
+        with gzip.open(root / "var/log/installer/initial-status.gz", "wt") as f:
+            f.write(initial)
+        for name, files in self._files.items():
+            (root / f"var/lib/dpkg/info/{name}.list").write_text("\n".join(files) + "\n")
+        for app, text in self._desktop.items():
+            (root / app.lstrip("/")).write_text(text)
+        return root
+
+
+def desktop_entry(*, no_display: bool = False) -> str:
+    return (
+        "[Desktop Entry]\nType=Application\nName=Fixture App\nExec=fixture\n"
+        + ("NoDisplay=true\n" if no_display else "")
+    )
+
+
+def _stanza(p: _Package, *, installed: bool) -> str:
+    lines = [f"Package: {p.name}"]
+    if installed:
+        lines.append("Status: install ok installed")
+    lines += [f"Priority: {p.priority}", f"Section: {p.section}"]
+    if p.essential:
+        lines.append("Essential: yes")
+    lines += [
+        f"Installed-Size: {p.installed_size_kb}",
+        "Maintainer: Fixture <fixture@example.test>",
+        f"Architecture: {ARCH}",
+        f"Version: {p.version}",
+    ]
+    if p.depends:
+        lines.append(f"Depends: {p.depends}")
+    if not installed:
+        lines += [f"Filename: pool/main/{p.name}_{p.version}_{ARCH}.deb",
+                  "Size: 1000", "SHA256: " + "0" * 64]
+    lines.append(f"Description: {p.description}")
+    return "\n".join(lines) + "\n\n"
