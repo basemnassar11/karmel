@@ -109,6 +109,20 @@ class FileFacts:
 
 
 @dataclass(frozen=True)
+class ShippedPrivileges:
+    """Privileged parts an item ships, as absolute paths on the machine, for any Source.
+
+    setuid_files: regular files with the setuid or setgid bit.
+    root_services: system services (systemd units) that run as root.
+    autostart_entries: .desktop files that start something at login.
+    """
+
+    setuid_files: tuple[str, ...] = ()
+    root_services: tuple[str, ...] = ()
+    autostart_entries: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class InstalledItem:
     """One unit installed by exactly one Source, with the facts backends report."""
 
@@ -133,6 +147,7 @@ class InstalledItem:
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
     file_facts: FileFacts | None = None  # AppImage and Manual Install only
     flatpak: FlatpakFacts | None = None  # set for Flatpak items only
+    privileges: ShippedPrivileges = field(default_factory=ShippedPrivileges)
 
 
 class RemovalMode(enum.Enum):

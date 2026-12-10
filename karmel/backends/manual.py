@@ -13,7 +13,8 @@ from karmel.backends.appimage import is_appimage
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
 from karmel.backends.desktop_entry import exec_program, is_visible, read_entry
 from karmel.backends.filefacts import read_file_facts
-from karmel.core.model import InstalledItem, Source
+from karmel.backends.privileges import combine, shipped_inside, started_by
+from karmel.core.model import InstalledItem, ShippedPrivileges, Source
 
 # Under /usr/local: files in these are tools; any other directory not listed
 # in _USR_LOCAL_STANDARD (such as /usr/local/go) is a whole installed program.
@@ -45,16 +46,16 @@ class ManualInstallBackend(SourceBackend):
             (p, is_visible(e)) for _, e in launchers if (p := exec_program(e))
         ]
         candidates = (
-            [(d.name, d, _launched_from(d, programs)) for d in self._opt_dirs(owned)]
-            + [(p.name, p, False) for p in self._usr_local(owned)]
+            [(d.name, d, _launched_from(d, programs), True) for d in self._opt_dirs(owned)]
+            + [(p.name, p, False, True) for p in self._usr_local(owned)]
             + [
-                (path.stem, path, is_visible(entry))
+                (path.stem, path, is_visible(entry), False)
                 for path, entry in launchers
                 if self._logical(path) not in owned and not _launches_appimage(entry)
             ]
         )
         items = []
-        for done, (name, path, visible) in enumerate(candidates):
+        for done, (name, path, visible, is_program) in enumerate(candidates):
             if cancelled and cancelled():
                 raise ScanCancelled
             st = path.lstat()
@@ -67,11 +68,18 @@ class ManualInstallBackend(SourceBackend):
                     explicitly_installed=True,
                     has_visible_launcher=visible,
                     file_facts=read_file_facts(path, st),
+                    privileges=self._privileges(path) if is_program else ShippedPrivileges(),
                 )
             )
             if progress:
                 progress(done + 1, len(candidates))
         return items
+
+    def _privileges(self, path: Path) -> ShippedPrivileges:
+        return combine(
+            ShippedPrivileges(setuid_files=shipped_inside(self._root, path)),
+            started_by(self._root, self._home, self._logical(path)),
+        )
 
     def _opt_dirs(self, owned: set[str]) -> list[Path]:
         return [
@@ -79,7 +87,6 @@ class ManualInstallBackend(SourceBackend):
         ]
 
     def _usr_local(self, owned: set[str]) -> list[Path]:
-        # ponytail: setuid files inside a directory install are not looked for yet.
         base = self._root / "usr/local"
         found = [f for sub in _USR_LOCAL_BIN_DIRS for f in _regular_files(base / sub)]
         found += [d for d in _subdirs(base) if d.name not in _USR_LOCAL_STANDARD]

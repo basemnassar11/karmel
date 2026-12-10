@@ -55,6 +55,12 @@ class AptRoot:
     _files: dict[str, list[str]] = field(default_factory=dict)
     _desktop: dict[str, str] = field(default_factory=dict)
     _installed_at: dict[str, datetime] = field(default_factory=dict)
+    _contents: dict[str, tuple[str, int]] = field(default_factory=dict)
+
+    def add_files(self, name: str, files: dict[str, tuple[str, int]]) -> None:
+        """Make an installed package own files: {absolute path: (text, mode)}."""
+        self._files.setdefault(name, []).extend(files)
+        self._contents.update(files)
 
     def add_installed(
         self,
@@ -144,6 +150,11 @@ class AptRoot:
                 os.utime(listing, (ts, ts))
         for app, text in self._desktop.items():
             (root / app.lstrip("/")).write_text(text)
+        for file, (text, mode) in self._contents.items():
+            target = root / file.lstrip("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+            target.chmod(mode)
         return root
 
 
