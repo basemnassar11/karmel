@@ -83,6 +83,10 @@ def result_text(outcome: Outcome) -> ResultText:
         lines = [f"{removed} {freed}", *(step_line(s) for s in outcome.steps)]
         if outcome.trashed:
             lines.append(_("Leftover User Data: moved to Trash; empty Trash to free it."))
+        if outcome.files_trashed:
+            lines.append(_("Files and launchers: moved to Trash; empty Trash to free it."))
+        if outcome.files_failed:
+            lines.append(_("Could not remove: {paths}.").format(paths=", ".join(outcome.files_failed)))
         if outcome.trash_failed:
             lines.append(_("Could not move to Trash: {paths}.").format(paths=", ".join(outcome.trash_failed)))
         return ResultText(_("Removed"), "\n".join(lines))

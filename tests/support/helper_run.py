@@ -87,12 +87,15 @@ def plan_json(plan: Plan | dict) -> bytes:
 APT_STEPS = (CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE)
 
 
-def preview_plan(root, name: str, mode=RemovalMode.REMOVE, keep=frozenset(), user_data=(), steps=()) -> Plan:
+def preview_plan(root, name: str, mode=RemovalMode.REMOVE, keep=frozenset(), user_data=(), steps=(),
+                 home=None) -> Plan:
     """The plan the window would send for this Removal: made from a real Preview.
-    user_data: the Leftover User Data ticked; steps: the Cleanup Steps ticked (CleanupKinds). None by default."""
+    user_data: the Leftover User Data ticked; steps: the Cleanup Steps ticked (CleanupKinds). None by default.
+    home: scan this home folder and `root` for Left-behind Entries, as the window does with / and ~."""
     backend = AptBackend(root)
     item = next(i for i in backend.list_items() if i.name == name)
-    preview = plan_removal(backend, item, mode, frozenset(keep), machine=MachineFacts())
+    scan = {"system_root": root, "home": home, "inventory": backend.list_items()} if home else {}
+    preview = plan_removal(backend, item, mode, frozenset(keep), machine=MachineFacts(), **scan)
     return plan_from_preview(preview, user_data, steps)
 
 
@@ -107,3 +110,10 @@ def valid_plan(root, name="app") -> dict:
     return preview_plan(root, name).to_dict()
 
 
+
+
+def file_preview_plan(backend, name, mode=RemovalMode.REMOVE, user_data=(), ticked_steps=None, home=None) -> Plan:
+    """The plan the window would send for an AppImage or Manual Install Removal."""
+    item = next(i for i in backend.list_items() if i.name == name)
+    preview = plan_removal(backend, item, mode, machine=MachineFacts(), inventory=[item], home=home)
+    return plan_from_preview(preview, user_data, ticked_steps)

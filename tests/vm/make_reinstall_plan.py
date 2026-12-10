@@ -16,7 +16,7 @@ from karmel.backends.apt import AptBackend
 from karmel.backends.flatpak import FlatpakBackend
 from karmel.backends.snap import SnapBackend
 from karmel.core.reinstall import display_name, plan_reinstall
-from karmel.helper.protocol import plan_from_reinstall
+from karmel.helper.protocol_reinstall import plan_from_reinstall
 from karmel.history import HISTORY_PATH, read_history
 
 BACKENDS = {"apt": AptBackend, "snap": SnapBackend, "flatpak": FlatpakBackend}

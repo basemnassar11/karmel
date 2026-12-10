@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import enum
 import json
+import posixpath
 import re
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
-from karmel.core.reinstall import ReinstallPreview
+from karmel.core.model import CleanupKind, LeftBehindKind, Preview, RemovalMode, Source
 from karmel.core.repair import RepairPreview
 
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
@@ -26,13 +26,21 @@ PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
 MAX_KEPT = 500
 MAX_USER_DATA = 50  # ticked Leftover User Data folders in one plan
+MAX_CLEANUP_FILES = 100  # launchers, autostart entries and icons in one plan
 MAX_OLD_REVISIONS = 1000
+MAX_LEFT_BEHIND = 1000  # Left-behind Entries confirmed in one plan
+# An AppImage or Manual Install plan names its item by absolute path (items[0]), not by name.
+FILE_SOURCES = ("appimage", "manual")
 # The Cleanup Steps the helper can run per Source, in the order they run (a step's wire name is its kind's).
 APT_STEPS = tuple(k.name.lower() for k in (
     CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE))
 SNAP_STEPS = (CleanupKind.OLD_SNAP_REVISIONS.name.lower(),)
+LEFT_BEHIND_STEP = CleanupKind.LEFT_BEHIND.name.lower()  # any Source
+LEFT_BEHIND_KINDS = tuple(k.name for k in LeftBehindKind)
+FILE_STEPS = (CleanupKind.LAUNCHERS_AND_ICONS.name.lower(),)
 FLATPAK_STEPS = (CleanupKind.UNUSED_RUNTIMES.name.lower(),)
-STEPS = {"apt": APT_STEPS, "snap": SNAP_STEPS, "flatpak": FLATPAK_STEPS}
+STEPS = {source: (*steps, LEFT_BEHIND_STEP) for source, steps in {
+    "apt": APT_STEPS, "snap": SNAP_STEPS, "flatpak": FLATPAK_STEPS, "appimage": FILE_STEPS, "manual": FILE_STEPS}.items()}
 
 
 class Exit(enum.IntEnum):
@@ -52,16 +60,16 @@ class Exit(enum.IntEnum):
 # metacharacter, space, slash or leading dash can pass, whatever uses the name later.
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]{1,127}(:[a-z0-9\-]{1,32})?")
 FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
-HISTORY_ID_RE = re.compile(r"[0-9a-f]{32}")  # an Operation's id in the History
 # Snap names (lower-case words joined by single hyphens) and revisions ("9313", or "x1" for a local snap).
 SNAP_NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 SNAP_REVISION_RE = re.compile(r"x?[0-9]{1,12}")
 # A Flatpak ref: app/<id>/<arch>/<branch> or runtime/<name>/<arch>/<branch>; no slash, space or leading dash in a part.
 REF_RE = re.compile(r"(app|runtime)/[A-Za-z0-9][A-Za-z0-9_.\-]{0,254}/[A-Za-z0-9_\-]{1,32}/[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}")
-SOURCES = ("apt", "snap", "flatpak")
+SOURCES = ("apt", "snap", "flatpak", *FILE_SOURCES)
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
-# user_data absent means none; per_user is for Flatpak only; history and restore_snapshot are a Reinstall's.
-_OPTIONAL_KEYS = {"user_data", "per_user", "history", "restore_snapshot"}
+# user_data, cleanup_files and left_behind absent mean none; per_user is for Flatpak only;
+# history and restore_snapshot are a Reinstall's.
+_OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -84,13 +92,22 @@ class Plan:
     per_user: bool = False  # Flatpak only: the item lives in the user installation
     history: str = ""  # Reinstall only: the id of the History record of the removal it undoes
     restore_snapshot: bool = False  # Reinstall of a snap only: also restore snapd's backup snapshot
+    # AppImage and Manual Install only: the ticked launchers, autostart entries and icons.
+    cleanup_files: tuple[str, ...] = ()
+    # The Left-behind Entries the Preview showed, as (kind name, path, detail). The helper scans
+    # again after the Removal and only acts on what is still dangling (and on new ones).
+    left_behind: tuple[tuple[str, str, str], ...] = ()
 
     def to_dict(self) -> dict:
         extra = {"user_data": list(self.user_data)} if self.user_data else {}
         if self.action == "reinstall":
             extra |= {"history": self.history, "restore_snapshot": self.restore_snapshot}
+        if self.left_behind:
+            extra["left_behind"] = [list(e) for e in self.left_behind]
         if self.source == "flatpak":
             extra["per_user"] = self.per_user
+        if self.cleanup_files:
+            extra["cleanup_files"] = list(self.cleanup_files)
         return {
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),
@@ -129,12 +146,13 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
                       ticked_steps: Collection[CleanupKind] | None = None) -> Plan:
     """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint,
     the Cleanup Steps the user left ticked (the Preview's own defaults when ticked_steps is None;
-    steps the helper cannot run for this Source are left out), those steps' entries (so far a
-    snap's old revisions), and the Leftover User Data left ticked (none by default: never silent)."""
+    steps the helper cannot run for this Source are left out), those steps' entries (a snap's old
+    revisions, an AppImage's or Manual Install's launchers and icons), and the Leftover User Data
+    left ticked (none by default: never silent). An AppImage or Manual Install is named by its path."""
     source = preview.item.source
     flatpak = source is Source.FLATPAK
-    if source not in (Source.APT, Source.SNAP, Source.FLATPAK):
-        raise ValueError("only APT, Snap and Flatpak Removals reach the helper in this version")
+    if source not in (Source.APT, Source.SNAP, Source.FLATPAK, Source.APPIMAGE, Source.MANUAL):
+        raise ValueError("only APT, Snap, Flatpak, AppImage and Manual Install Removals reach the helper in this version")
     if ticked_steps is None:
         ticked_steps = [s.kind for s in preview.cleanup_steps if s.ticked]
     names = {k.name.lower() for k in ticked_steps}
@@ -142,25 +160,25 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
         (e.name, e.revision) for step in preview.cleanup_steps
         if step.kind is CleanupKind.OLD_SNAP_REVISIONS and step.ticked and step.kind in ticked_steps
         for e in step.entries)
-    return Plan(
-        action="remove", source=source.name.lower(), mode=preview.mode,
-        items=(preview.item.flatpak.ref if flatpak else preview.item.name,),
-        mark_explicit=preview.mark_explicit,
-        fingerprint=fingerprint(preview.item, preview.mode, preview), old_revisions=old,
-        steps=tuple(n for n in STEPS[source.name.lower()] if n in names), user_data=tuple(str(p) for p in user_data),
-        per_user=flatpak and preview.item.flatpak.per_user,
-    )
-
-
-def plan_from_reinstall(preview: ReinstallPreview, restore_snapshot: bool = False) -> Plan:
-    """The plan for a confirmed Reinstall: the one item the History named, the fingerprint of
-    what the Source offered, and whether the user ticked restoring the backup snapshot."""
-    entry = preview.entry
-    if preview.refused:
-        raise ValueError("a refused Reinstall never reaches the helper")
-    return Plan("reinstall", entry.source, RemovalMode.REMOVE, entry.items, (), preview.fingerprint,
-                per_user=entry.source == "flatpak" and bool(entry.details.get("per_user")),
-                history=entry.id, restore_snapshot=restore_snapshot and preview.snapshot_offered)
+    files = {}
+    if source in (Source.APPIMAGE, Source.MANUAL):
+        launchers = CleanupKind.LAUNCHERS_AND_ICONS in ticked_steps
+        files = {"items": (str(preview.files[0].path),),
+                 "cleanup_files": tuple(str(f.path) for f in preview.cleanup_files) if launchers else ()}
+    confirmed = tuple(dict.fromkeys(  # a mime type listed in two groups is one entry to the helper
+        (e.left_behind.kind.name, str(e.left_behind.path), e.left_behind.detail)
+        for step in preview.cleanup_steps
+        if step.kind is CleanupKind.LEFT_BEHIND and step.kind in ticked_steps
+        for e in step.entries if e.left_behind))
+    return Plan(**{
+        "action": "remove", "source": source.name.lower(), "mode": preview.mode,
+        "items": (preview.item.flatpak.ref if flatpak else preview.item.name,),
+        "mark_explicit": preview.mark_explicit,
+        "fingerprint": fingerprint(preview.item, preview.mode, preview), "old_revisions": old,
+        "steps": tuple(n for n in STEPS[source.name.lower()] if n in names),
+        "user_data": tuple(str(p) for p in user_data), "left_behind": confirmed,
+        "per_user": flatpak and preview.item.flatpak.per_user, **files,
+    })
 
 
 def plan_from_repair(preview: RepairPreview) -> Plan:
@@ -185,7 +203,7 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected(f"The action {action!r} is not available in this version.")
     source = data["source"]
     if source not in SOURCES:
-        raise PlanRejected("Only APT packages, snaps and Flatpaks can be removed in this version.")
+        raise PlanRejected("Only APT packages, snaps, Flatpaks, AppImages and Manual Installs can be removed in this version.")
     mode = _MODES.get(data["mode"]) if isinstance(data["mode"], str) else None
     if mode is None:
         raise PlanRejected("The removal mode is not one of the known modes.")
@@ -195,14 +213,20 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected("Only a Flatpak plan says, with true or false, which installation it is for.")
     if action == "repair":
         if (source != "apt" or data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != []
-                or data["old_revisions"] != [] or data["steps"] != [] or "user_data" in data
-                or "per_user" in data or "history" in data or "restore_snapshot" in data):
+                or data["old_revisions"] != [] or data["steps"] != []
+                or {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot"} & set(data)):
             raise PlanRejected("A repair names no items.")
         return Plan(action, "apt", mode, (), (), _fingerprint(data))
     if action == "reinstall":
-        return _reinstall(data, source, mode, snap, flatpak)
+        from karmel.helper.protocol_reinstall import parse_reinstall  # here: it uses this module's checks
+
+        return parse_reinstall(data, source, mode, snap, flatpak)
     if "history" in data or "restore_snapshot" in data:
         raise PlanRejected("Only a reinstall names a History record.")
+    if source in FILE_SOURCES:
+        return _file_plan(data, action, mode)
+    if "cleanup_files" in data:
+        raise PlanRejected("Only an AppImage or Manual Install plan names launcher files.")
     items = _refs(data["items"]) if flatpak else _names(data["items"], "items", snap=snap)
     if len(items) != 1:
         raise PlanRejected("A removal names exactly one item.")
@@ -218,25 +242,35 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     if old_revisions and "old_snap_revisions" not in steps:
         raise PlanRejected("Old revisions are named but their cleanup step is not ticked.")
     return Plan(action, source, mode, items, kept, _fingerprint(data), steps,
-                _user_data(data.get("user_data", [])), old_revisions, flatpak and data["per_user"])
+                _user_data(data.get("user_data", [])), old_revisions, flatpak and data["per_user"],
+                left_behind=_left_behind(data.get("left_behind", []), steps))
 
 
-def _reinstall(data: dict, source: str, mode: RemovalMode, snap: bool, flatpak: bool) -> Plan:
-    """A Reinstall names one item and the History record of its removal, and nothing else: the
-    helper reads what it needs from that record and from the Source."""
-    history, restore = data.get("history"), data.get("restore_snapshot", False)
-    if (data["mode"] != "remove" or data["mark_explicit"] != [] or data["old_revisions"] != []
-            or data["steps"] != [] or "user_data" in data):
-        raise PlanRejected("A reinstall names one item and nothing else.")
-    if not (isinstance(history, str) and HISTORY_ID_RE.fullmatch(history)):
-        raise PlanRejected("A reinstall must name the History record of the removal it undoes.")
-    if type(restore) is not bool or (restore and not snap):
-        raise PlanRejected("Only a snap reinstall can restore a backup snapshot.")
-    items = _refs(data["items"]) if flatpak else _names(data["items"], "items", snap=snap)
-    if len(items) != 1:
-        raise PlanRejected("A reinstall names exactly one item.")
-    return Plan("reinstall", source, mode, items, (), _fingerprint(data), per_user=flatpak and data["per_user"],
-                history=history, restore_snapshot=restore)
+def _file_plan(data: dict, action: str, mode: RemovalMode) -> Plan:
+    """Shape only: the helper checks where each path is, and that it is this item's."""
+    items = _paths(data["items"], "items", limit=1)
+    if len(items) != 1 or data["mark_explicit"] != [] or data["old_revisions"] != []:
+        raise PlanRejected("A removal names exactly one item.")
+    steps = _steps(data["steps"], data["source"])
+    cleanup = _paths(data.get("cleanup_files", []), "cleanup_files", MAX_CLEANUP_FILES)
+    if cleanup and "launchers_and_icons" not in steps:
+        raise PlanRejected("Launcher files are named but their cleanup step is not ticked.")
+    return Plan(action, data["source"], mode, items, (), _fingerprint(data), steps,
+                _user_data(data.get("user_data", [])), cleanup_files=cleanup,
+                left_behind=_left_behind(data.get("left_behind", []), steps))
+
+
+def _paths(value, field: str, limit: int) -> tuple[str, ...]:
+    """Absolute, already tidy paths (no "..", "//", "." or trailing slash), so no spelling variant gets through."""
+    if not isinstance(value, list) or len(value) > limit:
+        raise PlanRejected(f"The plan's {field} must be a short list of paths.")
+    for path in value:
+        if (not isinstance(path, str) or not path.startswith("/") or "\0" in path or len(path) > 4096
+                or posixpath.normpath(path) != path):
+            raise PlanRejected(f"The plan's {field} contains something that is not a plain absolute path.")
+    if len(set(value)) != len(value):
+        raise PlanRejected(f"The plan's {field} repeats a path.")
+    return tuple(value)
 
 
 def _fingerprint(data: dict) -> str:
@@ -262,6 +296,23 @@ def _user_data(value) -> tuple[str, ...]:
     if len(set(value)) != len(value):
         raise PlanRejected("The plan's user_data repeats a folder.")
     return tuple(value)
+
+
+def _left_behind(value, steps: tuple[str, ...]) -> tuple[tuple[str, str, str], ...]:
+    """Only the shape here: the helper acts on an entry only if its own scan finds it too."""
+    if not isinstance(value, list) or len(value) > MAX_LEFT_BEHIND:
+        raise PlanRejected("The plan's left_behind must be a list of entries.")
+    for entry in value:
+        if not (isinstance(entry, list) and len(entry) == 3 and all(isinstance(s, str) for s in entry)
+                and entry[0] in LEFT_BEHIND_KINDS and entry[1].startswith("/")
+                and "\0" not in entry[1] + entry[2] and len(entry[1]) <= 4096 and len(entry[2]) <= 4096):
+            raise PlanRejected("The plan's left_behind contains something that is not an entry.")
+    entries = tuple((k, p, d) for k, p, d in value)
+    if len(set(entries)) != len(entries):
+        raise PlanRejected("The plan's left_behind repeats an entry.")
+    if entries and LEFT_BEHIND_STEP not in steps:
+        raise PlanRejected("Left-behind Entries are named but their cleanup step is not ticked.")
+    return entries
 
 
 def _old_revisions(value) -> tuple[tuple[str, str], ...]:

@@ -17,7 +17,7 @@ from karmel.ui.operation_text import cancel_state, phase_text, result_text
 from karmel.ui.operation_worker import OperationWorker
 from karmel.ui.preview_text import (
     CLEANUP_HEADING, DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, cleanup_entry_text,
-    cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines, space_text,
+    cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines, space_summary,
 )
 from karmel.ui.preview_worker import PreviewWorker
 
@@ -184,7 +184,7 @@ class PreviewDialog(Adw.Dialog):
         self._add_notes(_("Files"), file_lines(preview))
         self._add_leftover_group(preview)
         self._add_cleanup_group(preview)
-        self._space.set_label(space_text(preview))
+        self._space.set_label(space_summary(preview))
         confirm = confirm_text(preview)
         self._confirm.set_label(confirm.label)
         self._confirm.set_sensitive(confirm.sensitive)
@@ -214,8 +214,9 @@ class PreviewDialog(Adw.Dialog):
     def _add_cleanup_group(self, preview: Preview) -> None:
         """Cleanup Steps: each ticked by default and expandable to the items it would remove.
 
-        Confirming runs the ticked steps after the Removal: a snap's old revisions and the APT
-        steps (the left-behind step is not wired up yet).
+        Confirming runs the ticked steps after the Removal: a snap's old revisions, the APT
+        steps and an AppImage's or Manual Install's launchers and icons (the left-behind step is
+        not wired up yet).
         """
         if not preview.cleanup_steps:
             return

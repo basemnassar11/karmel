@@ -39,6 +39,8 @@ def _step_name(name: str) -> str:
         "user_data": _("Move Leftover User Data to the Trash"),
         "install": _("Install"), "mark_automatic": _("Mark dependencies as installed automatically"),
         "restore_snapshot": _("Restore the backup of its data"),
+        "launchers_and_icons": _("Remove launcher, autostart entry and icons"),
+        "refresh_caches": _("Refresh the desktop and icon caches"),
     }.get(name) or step_name(name)
 
 

@@ -14,7 +14,7 @@ from karmel.backends.apt import AptBackend
 from karmel.backends.flatpak import FlatpakBackend
 from karmel.backends.snap import SnapBackend
 from karmel.core.reinstall import ReinstallPreview, display_name, plan_reinstall
-from karmel.helper.protocol import plan_from_reinstall
+from karmel.helper.protocol_reinstall import plan_from_reinstall
 from karmel.history import HistoryEntry
 from karmel.i18n import _
 from karmel.launcher import Launcher, Outcome

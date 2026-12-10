@@ -2,12 +2,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from karmel.core.model import (
-    CleanupEntry, CleanupKind, CleanupStep, FileRemoval, InstalledItem, LeftoverEntry, Preview,
+    CleanupEntry, CleanupKind, CleanupStep, FileRemoval, FlatpakFacts, FlatpakKind, InstalledItem, LeftoverEntry, Preview,
     ProtectedHit, RemovalMode, Source,
 )
+from karmel.helper.protocol import parse_plan, plan_from_preview
 from karmel.ui.preview_text import (
     cleanup_entry_text, cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines,
-    space_text,
+    space_summary, space_text,
 )
 
 
@@ -37,13 +38,14 @@ def test_confirm_button_is_enabled_for_a_snap():
     assert confirm_text(replace(preview(), item=InstalledItem("app", "1", Source.SNAP, 0, True))).sensitive
 
 
-def test_confirm_button_stays_disabled_for_a_source_that_cannot_be_removed_yet():
-    flatpak = replace(preview(), item=InstalledItem("app", "1", Source.FLATPAK, 0, True))
+def test_confirm_button_is_enabled_for_a_flatpak_and_its_plan_is_one_the_helper_accepts():
+    for per_user in (True, False):
+        facts = FlatpakFacts("app/org.x.App/x86_64/stable", FlatpakKind.APP, per_user, "flathub")
+        flatpak = replace(preview(), item=InstalledItem("App", "1", Source.FLATPAK, 0, True, flatpak=facts))
 
-    text = confirm_text(flatpak)
-
-    assert text.sensitive is False
-    assert text.reason == "Removal arrives in a later version"
+        assert confirm_text(flatpak).sensitive is True
+        plan = parse_plan(plan_from_preview(flatpak).to_line(), "remove")
+        assert plan.items == (facts.ref,) and plan.per_user is per_user
 
 
 def test_confirm_button_for_a_single_item():
@@ -160,3 +162,30 @@ def test_left_behind_step_row_counts_entries_and_an_entry_shows_no_size():
     assert cleanup_step_text(one) == ("Remove left-behind entries", "1 item")
     assert cleanup_step_text(two) == ("Remove left-behind entries", "2 items")
     assert cleanup_entry_text(one.entries[0]) == ("/etc/x", "Service link")
+
+
+def files_preview(freed, trashed):
+    kept = FileRemoval(Path("/home/u/a"), trashed, to_trash=True) if trashed else None
+    return replace(preview(freed=freed), files=(kept,) if kept else ())
+
+
+def test_space_summary_keeps_trashed_files_out_of_the_freed_total_and_says_how_to_free_them():
+    text = space_summary(files_preview(freed=2000, trashed=5000))
+
+    assert text == ("About 2.0 kB will be freed. 5.0 kB will be moved to the Trash; "
+                    "empty Trash to free it.")
+
+
+def test_space_summary_for_trash_only_does_not_claim_any_space_is_freed():
+    text = space_summary(files_preview(freed=0, trashed=5000))
+
+    assert text == "5.0 kB will be moved to the Trash; empty Trash to free it."
+
+
+def test_space_summary_without_files_in_the_trash_is_the_plain_estimate():
+    assert space_summary(files_preview(freed=2000, trashed=0)) == "About 2.0 kB will be freed"
+
+
+def test_confirm_is_enabled_for_appimage_and_manual_installs():
+    for source in (Source.APPIMAGE, Source.MANUAL):
+        assert confirm_text(replace(preview(), item=InstalledItem("x", "", source, 0, True))).sensitive

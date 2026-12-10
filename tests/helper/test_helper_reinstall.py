@@ -91,7 +91,8 @@ def test_an_item_the_repository_dropped_is_refused_and_nothing_changes(root):
 def test_a_new_version_since_the_preview_aborts_with_nothing_changed(root):
     reinstall = plan(root)
     for lists in (root / "var/lib/apt/lists").glob("*Packages"):
-        lists.write_text(lists.read_text().replace("Version: 1.0", "Version: 1.1"))
+        # a different size, so apt's own cache of the lists cannot look current
+        lists.write_text(lists.read_text().replace("Version: 1.0", "Version: 1.10"))
     before = installed(root)
 
     result = run_reinstall(root, reinstall)

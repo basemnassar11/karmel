@@ -197,7 +197,27 @@ class FixtureSystem(AptSystem):
         path.write_text("".join(s + "\n\n" for s in out))
         if self._behaviour in ("stops-part-way", "dies-mid-package"):
             raise RuntimeError("dpkg was interrupted")
+        if not purge:
+            self._delete_files(name)
         progress(100, 100)
+
+    def _delete_files(self, name: str) -> None:
+        """What dpkg does to a removed package's files: delete the ones its .list names, keep
+        configuration files, which stay listed (and owned) until purge."""
+        info = self.root / "var/lib/dpkg/info"
+        def lines(suffix: str) -> list[str]:
+            try:
+                return (info / f"{name}.{suffix}").read_text().splitlines()
+            except OSError:
+                return []
+
+        listed, kept = lines("list"), set(lines("conffiles"))
+        for line in listed:
+            target = self.root / line.lstrip("/")
+            if line not in kept and (target.is_symlink() or target.is_file()):
+                target.unlink()
+        if listed:
+            (info / f"{name}.list").write_text("".join(f"{line}\n" for line in listed if line in kept))
 
     def remove_unused(self, expected: set[str], progress: Callable[[int, int], None]) -> None:
         if self._behaviour == "unused-fails":

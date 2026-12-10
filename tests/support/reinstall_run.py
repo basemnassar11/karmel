@@ -6,7 +6,8 @@ Never starts pkexec and never runs as root: the helper runs in test mode against
 from __future__ import annotations
 
 from karmel.core.reinstall import plan_reinstall
-from karmel.helper.protocol import Plan, plan_from_reinstall
+from karmel.helper.protocol import Plan
+from karmel.helper.protocol_reinstall import plan_from_reinstall
 from karmel.history import HistoryEntry, history_path, read_history
 from tests.support.helper_run import HelperResult, plan_json, run_helper
 

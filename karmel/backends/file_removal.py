@@ -14,7 +14,7 @@ from karmel.backends.desktop_entry import exec_program, read_entry
 from karmel.backends.filefacts import path_size
 from karmel.core.model import FileRemoval, Simulation
 
-_ICON_SUFFIXES = (".png", ".svg", ".svgz", ".xpm")
+ICON_SUFFIXES = (".png", ".svg", ".svgz", ".xpm")
 
 
 class FilePlanner:
@@ -57,13 +57,14 @@ class FilePlanner:
                  if f not in going and e.get("Icon")}
         icons = sorted({
             icon for f in (*item_files, *matched) if f.suffix == ".desktop"
-            for icon in self._icon_files((read_entry(f) or {}).get("Icon", ""))
+            for icon in self._icon_files((read_entry(f) or {}).get("Icon", ""), self._icon_dirs_for(f))
             if not ({icon.stem, str(icon)} & named)
         })
         files = tuple(self.removal(p) for p in item_files)
         cleanup = tuple(self.removal(p) for p in (*matched, *icons))
         return Simulation(
-            space_freed=sum(r.size for r in (*files, *cleanup)),
+            # Only what is deleted frees space; what goes to the Trash frees nothing until it is emptied.
+            space_freed=sum(r.size for r in (*files, *cleanup) if not r.to_trash),
             files=files, cleanup_files=cleanup, refresh_caches=True,
         )
 
@@ -76,20 +77,25 @@ class FilePlanner:
                     found.append((f, entry))
         return found
 
-    def _icon_files(self, icon: str) -> list[Path]:
-        """The files a launcher's Icon= value names, inside the icon folders only."""
+    def _icon_dirs_for(self, launcher: Path) -> tuple[Path, ...]:
+        """A launcher in the user's home can only claim icons in the user's home: its text is
+        the user's, and must never decide what a root-owned folder loses."""
+        return self.icon_dirs[:2] if self._in_home(launcher) else self.icon_dirs
+
+    def _icon_files(self, icon: str, dirs: tuple[Path, ...]) -> list[Path]:
+        """The files a launcher's Icon= value names, inside the given icon folders only."""
         if not icon:
             return []
         if icon.startswith("/"):
-            return [Path(icon)] if self._is_icon_file(Path(icon)) else []
+            return [Path(icon)] if self._is_icon_file(Path(icon), dirs) else []
         return [
-            f for d in self.icon_dirs if d.is_dir() for f in d.rglob("*")
-            if f.stem == icon and self._is_icon_file(f)
+            f for d in dirs if d.is_dir() for f in d.rglob("*")
+            if f.stem == icon and self._is_icon_file(f, dirs)
         ]
 
-    def _is_icon_file(self, f: Path) -> bool:
-        return (f.suffix in _ICON_SUFFIXES and f.is_file() and not f.is_symlink()
-                and any(d in f.parents for d in self.icon_dirs))
+    def _is_icon_file(self, f: Path, dirs: tuple[Path, ...]) -> bool:
+        return (f.suffix in ICON_SUFFIXES and f.is_file() and not f.is_symlink()
+                and any(d in f.parents for d in dirs))
 
     def _in_home(self, path: Path) -> bool:
         return self.home in path.parents or path == self.home

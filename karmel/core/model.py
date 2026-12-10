@@ -197,6 +197,7 @@ class CleanupEntry:
     size: int  # bytes
     detail: str = ""  # what tells entries of one name apart, e.g. "Revision 9303"
     revision: str = ""  # a snap revision, for the helper (detail is translated text)
+    left_behind: LeftBehindEntry | None = None  # the Left-behind Entry itself, for the helper
 
 
 @dataclass(frozen=True)
@@ -345,6 +346,11 @@ class Preview:
     def mark_explicit(self) -> tuple[str, ...]:
         """The plan's "mark Explicitly Installed" actions: the unticked dependencies."""
         return tuple(sorted(i.name for i in self.kept_dependencies))
+
+    @property
+    def trashed_size(self) -> int:
+        """Bytes that go to the Trash: not in space_freed, since the Trash still holds them."""
+        return sum(f.size for f in (*self.files, *self.cleanup_files) if f.to_trash)
 
     @property
     def total_count(self) -> int:

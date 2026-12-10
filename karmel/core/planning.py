@@ -91,7 +91,7 @@ def plan_removal(
 def _left_behind_step(root: Path, home: Path | None) -> tuple[CleanupStep, ...]:
     def entry(e: LeftBehindEntry) -> CleanupEntry:
         detail = f"{e.kind.value}: {e.detail}" if e.detail else e.kind.value
-        return CleanupEntry(str(e.path), 0, detail)
+        return CleanupEntry(str(e.path), 0, detail, left_behind=e)
 
     return (CleanupStep(CleanupKind.LEFT_BEHIND,
                         tuple(entry(e) for e in find_left_behind(root, home))),)

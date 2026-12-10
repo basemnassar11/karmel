@@ -86,13 +86,14 @@ def test_an_appimage_with_no_launcher_still_gets_a_cache_refresh(fs):
     assert p.refresh_caches is True
 
 
-def test_space_freed_counts_the_file_and_what_cleanup_takes(fs):
+def test_trashed_size_counts_the_file_and_what_cleanup_takes(fs):
     app = fs.appimage("~/Applications/Krita.AppImage")
     launcher = fs.launcher("~/.local/share/applications/krita.desktop", exec_=str(app))
 
     p = preview(AppImageBackend(fs.home, root=fs.root), "Krita")
 
-    assert p.space_freed == app.stat().st_size + launcher.stat().st_size
+    assert p.space_freed == 0  # both go to the Trash, which frees nothing until it is emptied
+    assert p.trashed_size == app.stat().st_size + launcher.stat().st_size
 
 
 def test_leftover_user_data_is_ticked_only_under_remove_completely(fs):
@@ -203,3 +204,43 @@ def test_nothing_to_clean_up_means_no_cleanup_step(fs):
     fs.appimage("~/Downloads/tool.AppImage")
 
     assert preview(AppImageBackend(fs.home, root=fs.root), "tool").cleanup_steps == ()
+
+
+# -- space: only what is deleted is freed; what goes to the Trash is shown apart (#32 gap) ----
+
+def test_files_moved_to_the_trash_are_not_counted_as_space_freed(fs):
+    app = fs.appimage("~/Applications/Krita.AppImage")
+    fs.launcher("~/.local/share/applications/krita.desktop", exec_=str(app))
+
+    p = preview(AppImageBackend(fs.home, root=fs.root), "Krita")
+
+    assert p.space_freed == 0
+    assert p.trashed_size == app.stat().st_size + (fs.home / ".local/share/applications/krita.desktop").stat().st_size
+
+
+def test_an_opt_directory_frees_its_size_but_its_home_launcher_only_goes_to_the_trash(fs):
+    fs.file("/opt/acme/bin/acme", b"x" * 1000)
+    fs.launcher("~/.config/autostart/acme.desktop", exec_="/opt/acme/bin/acme")
+
+    p = preview(manual(fs), "acme")
+
+    assert p.space_freed == 1000
+    assert p.trashed_size == (fs.home / ".config/autostart/acme.desktop").stat().st_size
+
+
+def test_a_home_launcher_never_offers_a_system_icon_to_be_deleted_as_root(fs):
+    fs.file("/opt/acme/bin/acme")
+    fs.launcher("~/.local/share/applications/acme.desktop", exec_="/opt/acme/bin/acme", extra="Icon=acme\n")
+    fs.file("/usr/local/share/icons/acme.png")
+
+    p = preview(manual(fs), "acme")
+
+    assert [r.path.name for r in p.cleanup_files] == ["acme.desktop"]
+
+
+def test_an_autostart_entry_a_package_owns_is_not_removed_with_an_opt_directory(fs):
+    fs.file("/opt/acme/bin/acme")
+    fs.launcher("/etc/xdg/autostart/acme.desktop", exec_="/opt/acme/bin/acme")
+    fs.dpkg_owns("/etc/xdg/autostart/acme.desktop")
+
+    assert preview(manual(fs), "acme").cleanup_files == ()

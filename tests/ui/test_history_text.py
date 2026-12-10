@@ -45,3 +45,15 @@ def test_a_home_folder_a_step_touched_is_shown():
 
 def test_there_is_text_for_an_empty_history():
     assert EMPTY_TEXT
+
+
+def test_file_removal_steps_have_plain_names():
+    steps = (HistoryStep("remove", "done", 0, "/home/u/Krita.AppImage"),
+             HistoryStep("launchers_and_icons", "failed"), HistoryStep("refresh_caches", "done"))
+
+    text = describe_entry(entry(steps=steps, orphaned_dependencies=()))
+
+    assert text.details == (
+        "Remove: done (in /home/u/Krita.AppImage)",
+        "Remove launcher, autostart entry and icons: failed",
+        "Refresh the desktop and icon caches: done")

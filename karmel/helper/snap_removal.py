@@ -18,7 +18,8 @@ from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import CleanupKind, RemovalMode
 from karmel.helper.channel import Channel
-from karmel.helper.protocol import Exit, Plan, PlanRejected
+from karmel.helper.left_behind_cleanup import snap_footprint
+from karmel.helper.protocol import LEFT_BEHIND_STEP, Exit, Plan, PlanRejected
 from karmel.helper.snapd_client import SnapdClient, SnapdError
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryWriter
@@ -36,7 +37,7 @@ _UNREADABLE = (OSError, ValueError, KeyError, SnapdError)  # snapd absent, or no
 def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root: Path | None,
                 environ: Mapping[str, str], user: UserSide) -> Exit:
     # main.py owns the shared result and step plumbing; imported here to avoid a cycle.
-    from karmel.helper.main import TRASH_NOTE, _cancelled, _finish, _step, _trash_user_data
+    from karmel.helper.main import TRASH_NOTE, _cancelled, _finish, _step, _trash_user_data, run_left_behind
 
     if test_root:  # never falls back to the real socket: unset means "no snapd here"
         socket = Path(environ.get(TEST_SNAPD_VAR) or test_root / "run/snapd.socket")
@@ -83,6 +84,7 @@ def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root:
     # From here the system changes; cancel is refused until the step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
     free_before = _free(root)
+    footprint = snap_footprint(name, item.launcher_ids)
     history.begin()
     started = False
     try:
@@ -112,12 +114,15 @@ def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root:
     _step(channel, history, "remove", "done", freed)
 
     problems = _remove_old_revisions(plan, channel, history, snapd, root)
+    steps = []
+    if LEFT_BEHIND_STEP in plan.steps:
+        steps.append(run_left_behind(plan, footprint, root, user, channel, history))
     total = max(_free(root) - free_before, freed)
     note = f"Old versions could not be removed: {'; '.join(problems)}" if problems else ""
     trashed, failed = _trash_user_data(user_data, user, channel, history)
     history.finish("done", note, total)  # a failed Cleanup Step does not undo the Removal
     return _finish(channel, Exit.OK, "done", f"Removed. {note}".strip(), removed=[name],
-                   marked_explicit=[], space_freed=total, trashed=trashed,
+                   marked_explicit=[], space_freed=total, steps=[r.to_dict() for r in steps], trashed=trashed,
                    user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
 
 

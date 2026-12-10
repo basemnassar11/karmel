@@ -44,6 +44,14 @@ make_repair_plan() {
         python3 /srv/karmel-vm/make_repair_plan.py "$WORK/plan.json"
 }
 
+# make_file_plan SOURCE NAME [MODE]: confirm the Preview of removing an AppImage or Manual Install
+# (SOURCE is appimage or manual) as the test user. Writes $WORK/plan.json; prints what the Preview
+# showed: "trash PATH" or "delete PATH" per file, then "freed N" and "trashed N".
+make_file_plan() {
+    runuser -u karmel-test -- env PYTHONPATH=/usr/lib/karmel PYTHONDONTWRITEBYTECODE=1 \
+        python3 /srv/karmel-vm/make_file_plan.py "$1" "$2" "$WORK/plan.json" "${@:3}"
+}
+
 # run_helper [ACTION]: send $WORK/plan.json through the real pkexec to the installed helper, as
 # the test user (ACTION is remove unless given). Leaves the JSON lines in $WORK/events and sets HELPER_EXIT.
 run_helper() {
