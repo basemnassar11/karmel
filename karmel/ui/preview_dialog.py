@@ -12,8 +12,8 @@ from karmel.core.model import InstalledItem, Preview, RemovalMode
 from karmel.i18n import _
 from karmel.machine_facts import read_machine_facts
 from karmel.ui.preview_text import (
-    DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, confirm_text, leftover_text,
-    refusal_lines, space_text,
+    DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, cleanup_entry_text, confirm_text,
+    leftover_text, refusal_lines, space_text,
 )
 from karmel.ui.preview_worker import PreviewWorker
 
@@ -144,6 +144,7 @@ class PreviewDialog(Adw.Dialog):
         self._add_group(ORPHANS_HEADING, sorted(ticked + unticked, key=lambda t: t[0].name), tickable=True)
         self._add_group(DEPENDENTS_HEADING, [(i, True) for i in preview.dependent_items], tickable=False)
         self._add_leftover_group(preview)
+        self._add_cleanup_groups(preview)
         self._space.set_label(space_text(preview))
         confirm = confirm_text(preview)
         self._confirm.set_label(confirm.label)
@@ -170,6 +171,22 @@ class PreviewDialog(Adw.Dialog):
             group.add(row)
         self._groups.add(group)
         self._shown.append(group)
+
+    def _add_cleanup_groups(self, preview: Preview) -> None:
+        """One group per Cleanup Step, with its own checkbox, ticked by default.
+
+        Ticking changes nothing yet: running cleanup arrives in a later version.
+        """
+        for step in preview.cleanup_steps:
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(step.title),
+                                         description=GLib.markup_escape_text(step.warning))
+            check = Gtk.CheckButton(active=True, valign=Gtk.Align.CENTER)
+            group.set_header_suffix(check)
+            for entry in step.entries:
+                title, subtitle = cleanup_entry_text(entry)
+                group.add(Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=subtitle))
+            self._groups.add(group)
+            self._shown.append(group)
 
     def _clear_groups(self) -> None:
         for group in self._shown:

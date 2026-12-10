@@ -5,7 +5,7 @@ from __future__ import annotations
 import abc
 from collections.abc import Callable
 
-from karmel.core.model import InstalledItem, RemovalMode, Simulation, Source
+from karmel.core.model import CleanupStep, InstalledItem, RemovalMode, Simulation, Source
 
 # progress(done, total) reports scan progress; cancelled() says whether to stop.
 ProgressFn = Callable[[int, int], None]
@@ -50,6 +50,10 @@ class SourceBackend(abc.ABC):
         keep names Orphaned Dependencies to keep (unticked in the Preview).
         Raise SimulationCancelled if cancelled() turns true.
         """
+
+    def cleanup_steps(self, item: InstalledItem) -> tuple[CleanupStep, ...]:
+        """The Cleanup Steps this Source offers alongside removing item; none by default."""
+        return ()
 
     @abc.abstractmethod
     def execute(self, item: InstalledItem):

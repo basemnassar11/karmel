@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from karmel.core.model import LeftoverEntry, Preview
+from karmel.core.model import CleanupEntry, LeftoverEntry, Preview
 from karmel.i18n import _
 
 ORPHANS_HEADING = _("Removed along with it")
@@ -24,9 +24,11 @@ class ConfirmText:
 def confirm_text(preview: Preview) -> ConfirmText:
     """The confirm button names the total. Disabled until Removal itself exists."""
     if preview.refused:
-        return ConfirmText(
-            _("Remove"), sensitive=False,
-            reason=_("Karmel will not remove this: the computer needs something it would take."))
+        reason = (
+            _("Karmel will not remove this: the computer needs something it would take.")
+            if preview.protected_hits else
+            _("Karmel will not remove this: other apps need it."))
+        return ConfirmText(_("Remove"), sensitive=False, reason=reason)
     n = preview.total_count
     # ponytail: two strings instead of ngettext; add ngettext when translations start.
     label = _("Remove 1 item") if n == 1 else _("Remove {n} items").format(n=n)
@@ -34,8 +36,13 @@ def confirm_text(preview: Preview) -> ConfirmText:
 
 
 def refusal_lines(preview: Preview) -> list[str]:
-    """One plain-language line per Protected Item the Removal would take."""
-    return [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
+    """One plain-language line per Protected Item the Removal would take, and one naming
+    the items that use this one."""
+    lines = [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
+    if preview.used_by:
+        lines.append(_("{name} provides content that {users} use. They would stop working.")
+                     .format(name=preview.item.name, users=", ".join(preview.used_by)))
+    return lines
 
 
 def space_text(preview: Preview) -> str:
@@ -45,3 +52,8 @@ def space_text(preview: Preview) -> str:
 def leftover_text(entry: LeftoverEntry) -> tuple[str, str]:
     """Title and subtitle of a Leftover User Data row: the full path, then the size."""
     return str(entry.path), GLib.format_size(entry.size)
+
+
+def cleanup_entry_text(entry: CleanupEntry) -> tuple[str, str]:
+    """Title and subtitle of a Cleanup Step row: the name, then its detail and size."""
+    return entry.name, f"{entry.detail} \u00b7 {GLib.format_size(entry.size)}"

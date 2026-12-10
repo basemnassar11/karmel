@@ -2,9 +2,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from karmel.core.model import (
-    InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
+    CleanupEntry, InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
 )
-from karmel.ui.preview_text import confirm_text, leftover_text, refusal_lines, space_text
+from karmel.ui.preview_text import (
+    cleanup_entry_text, confirm_text, leftover_text, refusal_lines, space_text,
+)
 
 
 def item(name):
@@ -57,3 +59,20 @@ def test_leftover_user_data_row_shows_the_full_path_and_size():
     entry = LeftoverEntry(Path("/home/me/.config/app"), 2048, ticked=False)
 
     assert leftover_text(entry) == ("/home/me/.config/app", "2.0\u00a0kB")
+
+
+def test_a_snap_others_use_cannot_be_removed_and_the_refusal_names_them():
+    used = replace(preview(), item=item("gtk-theme"), used_by=("bitwarden", "spotify"))
+
+    text = confirm_text(used)
+
+    assert used.refused and text.sensitive is False
+    assert text.reason == "Karmel will not remove this: other apps need it."
+    assert refusal_lines(used) == [
+        "gtk-theme provides content that bitwarden, spotify use. They would stop working."]
+
+
+def test_cleanup_entry_row_shows_the_snap_then_its_revision_and_size():
+    entry = CleanupEntry("firefox", "Revision 9303", 2048)
+
+    assert cleanup_entry_text(entry) == ("firefox", "Revision 9303 \u00b7 2.0\u00a0kB")

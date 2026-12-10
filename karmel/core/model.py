@@ -189,12 +189,15 @@ class Simulation:
     kept_dependencies: orphans the caller asked to keep; they stay, marked
         Explicitly Installed.
     dependent_items: other Installed Items that would be removed because they need the item.
+    used_by: names of other installed items that use this one (a snap's shared content,
+        say); the Removal is refused while any exist.
     """
 
     orphaned_dependencies: tuple[InstalledItem, ...] = ()
     kept_dependencies: tuple[InstalledItem, ...] = ()
     dependent_items: tuple[InstalledItem, ...] = ()
     space_freed: int = 0  # bytes
+    used_by: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -215,10 +218,33 @@ class LeftoverEntry:
 
 
 @dataclass(frozen=True)
+class CleanupEntry:
+    """One thing a Cleanup Step would remove, e.g. a snap's old revision."""
+
+    name: str
+    detail: str
+    size: int  # bytes
+
+
+@dataclass(frozen=True)
+class CleanupStep:
+    """One kind of tidying offered in the Preview with its own checkbox. Nothing here removes it."""
+
+    title: str
+    entries: tuple[CleanupEntry, ...]
+    warning: str = ""
+
+    @property
+    def space_freed(self) -> int:
+        return sum(e.size for e in self.entries)
+
+
+@dataclass(frozen=True)
 class Preview:
     """The simulated result of a Removal, shown before anything changes.
 
     protected_hits: Protected Items the Removal would take; any hit refuses it.
+    used_by: other installed items that use this one; any of them refuses it too.
     warnings: plain-language cautions the user reads before confirming.
     """
 
@@ -231,10 +257,12 @@ class Preview:
     protected_hits: tuple[ProtectedHit, ...] = ()
     warnings: tuple[str, ...] = ()
     leftover_user_data: tuple[LeftoverEntry, ...] = ()
+    used_by: tuple[str, ...] = ()
+    cleanup_steps: tuple[CleanupStep, ...] = ()
 
     @property
     def refused(self) -> bool:
-        return bool(self.protected_hits)
+        return bool(self.protected_hits or self.used_by)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:

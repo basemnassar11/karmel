@@ -53,6 +53,11 @@ def plan_removal(
         apps = sum(is_application(replace(i, explicitly_installed=False))
                    for i in sim.kept_dependencies)
         warnings = (_metapackage_warning(item.name, apps),)
+    leftovers = find_leftover_user_data(item, inventory, home, mode) if home else ()
+    if item.source is Source.SNAP:
+        # snapd deletes ~/snap/<name> itself whatever is ticked, so it is a warning, not a tick.
+        warnings = (_snap_data_warning(item.name, mode),)
+        leftovers = tuple(e for e in leftovers if e.path != home / "snap" / item.name)
     return Preview(
         item=item,
         mode=mode,
@@ -63,8 +68,9 @@ def plan_removal(
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
         warnings=warnings,
-        leftover_user_data=(
-            find_leftover_user_data(item, inventory, home, mode) if home else ()),
+        leftover_user_data=leftovers,
+        used_by=sim.used_by,
+        cleanup_steps=backend.cleanup_steps(item),
     )
 
 
@@ -76,3 +82,15 @@ def _metapackage_warning(name: str, apps: int) -> str:
         "packages they need, marked as installed by you. Future upgrades will no longer "
         "remove or replace them when Ubuntu changes the desktop, so they behave differently."
     ).format(name=name, kept=kept)
+
+
+def _snap_data_warning(name: str, mode: RemovalMode) -> str:
+    """ADR 0003: say plainly that snapd deletes the data, and whether a backup is kept."""
+    if mode is RemovalMode.REMOVE_COMPLETELY:
+        return _(
+            "Removing {name} deletes its data in ~/snap/{name}. No backup is kept."
+        ).format(name=name)
+    return _(
+        "Removing {name} deletes its data in ~/snap/{name}. snapd keeps a backup snapshot "
+        "for 31 days."
+    ).format(name=name)
