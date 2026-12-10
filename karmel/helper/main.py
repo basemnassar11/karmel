@@ -14,7 +14,7 @@ import re
 import shutil
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from karmel.backends.apt import AptBackend
@@ -27,8 +27,10 @@ from karmel.core.protected import MachineFacts
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.channel import Channel
 from karmel.helper.cleanup import leftover_config_names, run_steps
+from karmel.helper.left_behind_cleanup import (
+    TEST_SYSTEMCTL_VAR, Commands, Footprint, apt_footprint, clean_left_behind)
 from karmel.helper.privdrop import run_as_user
-from karmel.helper.protocol import ACTIONS, Exit, Plan, PlanRejected, parse_plan
+from karmel.helper.protocol import ACTIONS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult, parse_plan
 from karmel.helper.snap_removal import remove_snap
 from karmel.helper.user_files import UnsafePath, check_leftover_path, trash_paths
 from karmel.history import HistoryUser, HistoryWriter, history_path
@@ -47,6 +49,7 @@ class UserSide:
     uid: int
     name: str
     home: Path
+    commands: Commands = field(default_factory=Commands)  # the tools the Cleanup Steps run
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,7 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
         return repair(plan, system, channel, history)
     user = pwd.getpwuid(mode.uid)
     home = Path(environ[TEST_HOME_VAR]) if mode.test_root and TEST_HOME_VAR in environ else Path(user.pw_dir)
-    side = UserSide(mode.uid, user.pw_name, home)
+    side = UserSide(mode.uid, user.pw_name, home, Commands(mode.test_root, environ.get(TEST_SYSTEMCTL_VAR, "")))
     if plan.source == "snap":
         return remove_snap(plan, channel, history, mode.test_root, environ, side)
     return _remove(plan, system, channel, history, side)
@@ -183,6 +186,7 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
     expected = {i.name for i in removing}
     free_before = shutil.disk_usage(system.root).free
     rc_before = leftover_config_names(backend) if "leftover_config" in plan.steps else frozenset()
+    footprint = apt_footprint(system.root, name, item.launcher_ids)  # dpkg rewrites the list on removal
     started = False
     history.begin()  # from here on, a record on disk says the system may be changing
     try:
@@ -226,12 +230,25 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
             plan.steps, system, backend, _machine(system), rc_before,
             lambda r: _step(channel, history, r.name, r.outcome, r.space_freed, r.reason, r.cleaned),
             lambda done, total: channel.emit("progress", done=done, total=total))
+    if LEFT_BEHIND_STEP in plan.steps:
+        steps.append(run_left_behind(plan, footprint, system.root, user, channel, history))
     trashed, failed = _trash_user_data(user_data, user, channel, history)
     total = max(freed + sum(r.space_freed for r in steps), 0)
     history.finish("done", space_freed=total)
     return _finish(channel, Exit.OK, "done", "Removed.", removed=sorted(expected),
                    marked_explicit=kept, space_freed=total, steps=[r.to_dict() for r in steps],
                    trashed=trashed, user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
+
+
+def run_left_behind(plan: Plan, footprint: Footprint, root: Path, user: UserSide, channel: Channel,
+                    history: HistoryWriter) -> StepResult:
+    """The Left-behind Entries step, after the Removal (any Source). Like every step, it never
+    changes the Removal's outcome; what it did and did not do is in the step's record."""
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(user.home), "USER": user.name, "LOGNAME": user.name,
+           "XDG_RUNTIME_DIR": f"/run/user/{user.uid}", "LC_ALL": "C.UTF-8"}
+    result = clean_left_behind(plan, footprint, root, user.home, user.uid, env, user.commands)
+    _step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
+    return result
 
 
 def _trash_user_data(paths: list[Path], user: UserSide, channel: Channel,
@@ -256,7 +273,7 @@ def _trash_user_data(paths: list[Path], user: UserSide, channel: Channel,
 def _step(channel: Channel, history: HistoryWriter, name: str, outcome: str = "done",
           space_freed: int = 0, reason: str = "", cleaned=(), home_folder: str = "") -> None:
     """Record a finished step on disk, then tell the window."""
-    history.step(name, outcome, space_freed, home_folder, reason=reason)
+    history.step(name, outcome, space_freed, home_folder, reason=reason, cleaned=cleaned)
     channel.emit("step", name=name, outcome=outcome, space_freed=space_freed, reason=reason,
                  cleaned=list(cleaned), home_folder=home_folder)
 

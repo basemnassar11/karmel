@@ -7,7 +7,7 @@ real Preview of the VM's real APT system, and prints the Preview's Orphaned
 Dependencies, one per line, so a scenario can check what the user would have seen.
 Each ARG ticks something. One starting with / is a Leftover User Data folder, which must be
 one the Preview offered from the invoking user's home. Any other is a Cleanup Step as the
-helper names it (unused_packages, leftover_config, package_cache). Exits 1 if the Preview
+helper names it (unused_packages, leftover_config, package_cache, left_behind). Exits 1 if the Preview
 refuses the Removal or does not offer what was ticked. Changes nothing.
 """
 
@@ -27,7 +27,8 @@ def main(argv: list[str]) -> int:
     backend = AptBackend("/")
     item = next(i for i in backend.list_items() if i.name == name)
     preview = plan_removal(backend, item, mode, machine=read_machine_facts(),
-                           inventory=backend.list_items(), home=Path.home())
+                           inventory=backend.list_items(), home=Path.home(),
+                           system_root=Path("/"))
     if preview.refused:
         print(f"the Preview refuses removing {name}", file=sys.stderr)
         return 1

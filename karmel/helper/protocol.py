@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
+from karmel.core.model import CleanupKind, LeftBehindKind, Preview, RemovalMode, Source
 from karmel.core.repair import RepairPreview
 
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
@@ -26,11 +26,14 @@ MAX_PLAN_BYTES = 128 * 1024
 MAX_KEPT = 500
 MAX_USER_DATA = 50  # ticked Leftover User Data folders in one plan
 MAX_OLD_REVISIONS = 1000
+MAX_LEFT_BEHIND = 1000  # Left-behind Entries confirmed in one plan
 # The Cleanup Steps the helper can run per Source, in the order they run (a step's wire name is its kind's).
 APT_STEPS = tuple(k.name.lower() for k in (
     CleanupKind.UNUSED_PACKAGES, CleanupKind.LEFTOVER_CONFIG, CleanupKind.PACKAGE_CACHE))
 SNAP_STEPS = (CleanupKind.OLD_SNAP_REVISIONS.name.lower(),)
-STEPS = {"apt": APT_STEPS, "snap": SNAP_STEPS}
+LEFT_BEHIND_STEP = CleanupKind.LEFT_BEHIND.name.lower()  # any Source
+STEPS = {"apt": (*APT_STEPS, LEFT_BEHIND_STEP), "snap": (*SNAP_STEPS, LEFT_BEHIND_STEP)}
+LEFT_BEHIND_KINDS = tuple(k.name for k in LeftBehindKind)
 
 
 class Exit(enum.IntEnum):
@@ -55,7 +58,7 @@ SNAP_NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 SNAP_REVISION_RE = re.compile(r"x?[0-9]{1,12}")
 SOURCES = ("apt", "snap")
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
-_OPTIONAL_KEYS = {"user_data"}  # absent means none
+_OPTIONAL_KEYS = {"user_data", "left_behind"}  # absent means none
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -75,9 +78,14 @@ class Plan:
     user_data: tuple[str, ...] = ()  # ticked Leftover User Data folders, moved to the Trash
     # Snap only: the (snap, revision) pairs the ticked "old versions of other snaps" step removes.
     old_revisions: tuple[tuple[str, str], ...] = ()
+    # The Left-behind Entries the Preview showed, as (kind name, path, detail). The helper scans
+    # again after the Removal and only acts on what is still dangling (and on new ones).
+    left_behind: tuple[tuple[str, str, str], ...] = ()
 
     def to_dict(self) -> dict:
         extra = {"user_data": list(self.user_data)} if self.user_data else {}
+        if self.left_behind:
+            extra["left_behind"] = [list(e) for e in self.left_behind]
         return {
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),
@@ -128,11 +136,17 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
         (e.name, e.revision) for step in preview.cleanup_steps
         if step.kind is CleanupKind.OLD_SNAP_REVISIONS and step.ticked and step.kind in ticked_steps
         for e in step.entries)
+    confirmed = tuple(dict.fromkeys(  # a mime type listed in two groups is one entry to the helper
+        (e.left_behind.kind.name, str(e.left_behind.path), e.left_behind.detail)
+        for step in preview.cleanup_steps
+        if step.kind is CleanupKind.LEFT_BEHIND and step.kind in ticked_steps
+        for e in step.entries if e.left_behind))
     return Plan(
         action="remove", source=source.name.lower(), mode=preview.mode, items=(preview.item.name,),
         mark_explicit=preview.mark_explicit,
         fingerprint=fingerprint(preview.item, preview.mode, preview), old_revisions=old,
         steps=tuple(n for n in STEPS[source.name.lower()] if n in names), user_data=tuple(str(p) for p in user_data),
+        left_behind=confirmed,
     )
 
 
@@ -182,8 +196,11 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     steps = _steps(data["steps"], source)
     if old_revisions and "old_snap_revisions" not in steps:
         raise PlanRejected("Old revisions are named but their cleanup step is not ticked.")
+    left_behind = _left_behind(data.get("left_behind", []))
+    if left_behind and LEFT_BEHIND_STEP not in steps:
+        raise PlanRejected("Left-behind Entries are named but their cleanup step is not ticked.")
     return Plan(action, source, mode, items, kept, _fingerprint(data), steps,
-                _user_data(data.get("user_data", [])), old_revisions)
+                _user_data(data.get("user_data", [])), old_revisions, left_behind)
 
 
 def _fingerprint(data: dict) -> str:
@@ -209,6 +226,21 @@ def _user_data(value) -> tuple[str, ...]:
     if len(set(value)) != len(value):
         raise PlanRejected("The plan's user_data repeats a folder.")
     return tuple(value)
+
+
+def _left_behind(value) -> tuple[tuple[str, str, str], ...]:
+    """Only the shape here: the helper acts on an entry only if its own scan finds it too."""
+    if not isinstance(value, list) or len(value) > MAX_LEFT_BEHIND:
+        raise PlanRejected("The plan's left_behind must be a list of entries.")
+    for entry in value:
+        if not (isinstance(entry, list) and len(entry) == 3 and all(isinstance(s, str) for s in entry)
+                and entry[0] in LEFT_BEHIND_KINDS and entry[1].startswith("/")
+                and "\0" not in entry[1] + entry[2] and len(entry[1]) <= 4096 and len(entry[2]) <= 4096):
+            raise PlanRejected("The plan's left_behind contains something that is not an entry.")
+    entries = tuple((k, p, d) for k, p, d in value)
+    if len(set(entries)) != len(entries):
+        raise PlanRejected("The plan's left_behind repeats an entry.")
+    return entries
 
 
 def _old_revisions(value) -> tuple[tuple[str, str], ...]:
