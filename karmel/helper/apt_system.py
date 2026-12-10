@@ -8,6 +8,7 @@ code for both: AptBackend on the system's root.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -18,9 +19,11 @@ import apt_pkg
 from apt.progress.base import InstallProgress
 
 from karmel.backends.apt import AptBackend
+from karmel.backends.apt_repair import mark_fix, open_cache
 
 APT_MARK = "/usr/bin/apt-mark"
 APT_GET = "/usr/bin/apt-get"
+DPKG = "/usr/bin/dpkg"
 
 
 class LockBusy(Exception):
@@ -33,7 +36,7 @@ class NotStarted(Exception):
 
 def is_lock_error(error: Exception) -> bool:
     text = str(error)
-    return "Could not get lock" in text or "held by process" in text
+    return "Could not get lock" in text or "held by process" in text or "locked by another process" in text
 
 
 class AptSystem:
@@ -73,6 +76,38 @@ class AptSystem:
         cache, marked = self.marked_for_removal(name, purge)
         if marked != expected:
             raise NotStarted("The packages to remove changed while starting.")
+        try:
+            cache.commit(install_progress=_Progress(progress))
+        except (apt_pkg.Error, apt.cache.LockFailedException) as error:
+            if is_lock_error(error):
+                raise LockBusy(str(error)) from None
+            raise
+
+    def configure_pending(self) -> None:
+        """Repair, step one: `dpkg --configure -a` finishes what dpkg left half done."""
+        # ponytail: no timeout, killing dpkg part way is what this step repairs.
+        run = subprocess.run([DPKG, "--configure", "-a"], capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL)
+        if run.returncode:
+            detail = run.stderr.strip()[-500:]
+            if is_lock_error(RuntimeError(detail)):
+                raise LockBusy(detail)
+            raise RuntimeError(f"dpkg --configure -a failed: {detail}")
+
+    def marked_fix(self) -> tuple[apt.Cache, dict[str, str], set[str]]:
+        """A fresh cache with apt's fix for broken dependencies marked (fix-broken)."""
+        cache = open_cache(self.root)
+        return cache, *mark_fix(cache)
+
+    def fix_broken(self, installs: set[str], removals: set[str],
+                   progress: Callable[[int, int], None]) -> None:
+        """Repair, step two: apt's fix-broken, only if it stays within what the Preview showed.
+        (Step one may have fixed some of it, so less is fine; more or other is not.)"""
+        cache, marked_installs, marked_removals = self.marked_fix()
+        if not (set(marked_installs) <= installs and marked_removals <= removals):
+            raise NotStarted("What fixing the dependencies would change differs from the Preview.")
+        if not (marked_installs or marked_removals):
+            return
         try:
             cache.commit(install_progress=_Progress(progress))
         except (apt_pkg.Error, apt.cache.LockFailedException) as error:
@@ -186,6 +221,35 @@ class FixtureSystem(AptSystem):
             elif not purge:
                 out.append(stanza.replace("install ok installed", "deinstall ok config-files"))
         path.write_text("".join(s + "\n\n" for s in out))
+
+    def configure_pending(self) -> None:
+        if self._behaviour == "configure-fails":
+            raise RuntimeError("dpkg --configure -a failed: dpkg: error processing package")
+        path = self.root / "var/lib/dpkg/status"
+        path.write_text(_UNFINISHED.sub(r"\1installed", path.read_text()))
+
+    def fix_broken(self, installs: set[str], removals: set[str],
+                   progress: Callable[[int, int], None]) -> None:
+        cache, marked_installs, marked_removals = self.marked_fix()
+        if not (set(marked_installs) <= installs and marked_removals <= removals):
+            raise NotStarted("What fixing the dependencies would change differs from the Preview.")
+        path = self.root / "var/lib/dpkg/status"
+        out = []
+        for stanza in _stanzas(path):
+            if _field(stanza, "Package") in marked_removals:  # removed, configuration kept
+                stanza = stanza.replace("install ok installed", "deinstall ok config-files")
+            out.append(stanza)
+        for name in marked_installs:  # the archive's own stanza, now installed
+            record = str(cache[name].candidate.record)
+            out.append(re.sub(r"^Package: .*$", f"Package: {name}\nStatus: install ok installed",
+                              record, count=1, flags=re.M))
+        path.write_text("".join(s.strip() + "\n\n" for s in out))
+        progress(100, 100)
+
+
+# dpkg's states for a package it stopped part way through, which --configure -a finishes.
+_UNFINISHED = re.compile(r"^(Status: .* )(?:unpacked|half-configured|triggers-awaited|triggers-pending)$",
+                         re.M)
 
 
 def _stanzas(path: Path) -> list[str]:

@@ -7,16 +7,19 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GObject, Gtk
 
+from karmel.backends.apt_health import describe_problem
 from karmel.core.browse import SortKey, View, browse, ratings_available
 from karmel.core.checksums import ChecksumCache, default_cache_path
 from karmel.core.inventory import Inventory
 from karmel.core.model import ChecksumCheck, InstalledItem, Source, TrustRating
 from karmel.i18n import _
+from karmel.ui.background import BackgroundCall
 from karmel.ui.checksum_worker import ChecksumWorker
 from karmel.ui.details_text import details, sort_label
 from karmel.ui.row_text import TRUST_NOTE, describe, unavailable_notice
 from karmel.ui.history_dialog import HistoryDialog
 from karmel.ui.preview_dialog import PreviewDialog
+from karmel.ui.repair_dialog import RepairDialog
 from karmel.ui.scan_worker import ScanWorker
 
 
@@ -61,6 +64,9 @@ class MainWindow(Adw.ApplicationWindow):
         view.add_top_bar(header)
         self._banner = Adw.Banner()
         view.add_top_bar(self._banner)
+        self._repair_banner = Adw.Banner(button_label=_("Run Repair"))  # a broken package system
+        self._repair_banner.connect("button-clicked", lambda _b: self._open_repair())
+        view.add_top_bar(self._repair_banner)
         view.add_top_bar(self._build_controls())
         view.set_content(self._split)
         self.set_content(view)
@@ -206,8 +212,11 @@ class MainWindow(Adw.ApplicationWindow):
         item = self._store.get_item(position).item
         backend = self._by_source.get(item.source)
         if backend:
-            PreviewDialog(backend, item, self._inventory.items,
-                          on_removed=self._start_scan).present(self)
+            PreviewDialog(backend, item, self._inventory.items, on_removed=self._start_scan,
+                          on_repair=self._open_repair).present(self)
+
+    def _open_repair(self) -> None:
+        RepairDialog(on_repaired=self._start_scan).present(self)
 
     # -- scanning -----------------------------------------------------------
 
@@ -238,11 +247,18 @@ class MainWindow(Adw.ApplicationWindow):
         self._banner.set_title(notice)
         self._banner.set_revealed(bool(notice))
         self._stack.set_visible_child_name("list")
+        # A scan that finds an interrupted or broken package system offers Repair.
+        BackgroundCall(lambda: describe_problem("/"), on_done=self._on_health,
+                       on_failed=lambda _e: None).start()
         if self._verify_checksums:
             self._checker = ChecksumWorker(
                 Path("/"), inventory.items, ChecksumCache(default_cache_path()),
                 on_done=self._on_checked)
             self._checker.start()
+
+    def _on_health(self, problem: str) -> None:
+        self._repair_banner.set_title(problem)
+        self._repair_banner.set_revealed(bool(problem))
 
     def _on_checked(self, results: dict[str, ChecksumCheck]) -> None:
         self._inventory.apply_checksums(results)

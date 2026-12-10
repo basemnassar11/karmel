@@ -36,11 +36,18 @@ make_plan() {
         python3 /srv/karmel-vm/make_plan.py "$1" "$WORK/plan.json" "${@:2}"
 }
 
-# run_helper: send $WORK/plan.json through the real pkexec to the installed helper, as the
-# test user. Leaves the JSON lines in $WORK/events and sets HELPER_EXIT.
+# make_repair_plan: confirm the Preview of a Repair as the test user. Writes $WORK/plan.json;
+# prints one line per thing the Preview showed ("finish NAME", "install NAME", "remove NAME").
+make_repair_plan() {
+    runuser -u karmel-test -- env PYTHONPATH=/usr/lib/karmel PYTHONDONTWRITEBYTECODE=1 \
+        python3 /srv/karmel-vm/make_repair_plan.py "$WORK/plan.json"
+}
+
+# run_helper [ACTION]: send $WORK/plan.json through the real pkexec to the installed helper, as
+# the test user (ACTION is remove unless given). Leaves the JSON lines in $WORK/events and sets HELPER_EXIT.
 run_helper() {
     HELPER_EXIT=0
-    runuser -u karmel-test -- pkexec --disable-internal-agent "$HELPER" remove \
+    runuser -u karmel-test -- pkexec --disable-internal-agent "$HELPER" "${1:-remove}" \
         < "$WORK/plan.json" > "$WORK/events" || HELPER_EXIT=$?
 }
 

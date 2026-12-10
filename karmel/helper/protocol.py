@@ -15,10 +15,11 @@ from dataclasses import dataclass
 
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
+from karmel.core.repair import RepairPreview
 
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
 ACTIONS = ("remove", "cleanup", "reinstall", "repair")
-IMPLEMENTED = ("remove",)
+IMPLEMENTED = ("remove", "repair")
 PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
 MAX_KEPT = 500
@@ -110,6 +111,11 @@ def plan_from_preview(preview: Preview, ticked: Iterable[CleanupKind] = ()) -> P
     )
 
 
+def plan_from_repair(preview: RepairPreview) -> Plan:
+    """The plan for a confirmed Repair: no items (it repairs the whole package system), only the fingerprint."""
+    return Plan("repair", "apt", RemovalMode.REMOVE, (), (), preview.fingerprint)
+
+
 def parse_plan(raw: bytes, argv_action: str) -> Plan:
     """Validate one line of stdin. Raise PlanRejected for anything not exactly a plan."""
     try:
@@ -130,19 +136,31 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
     mode = _MODES.get(data["mode"]) if isinstance(data["mode"], str) else None
     if mode is None:
         raise PlanRejected("The removal mode is not one of the known modes.")
+    if action == "repair":
+        if data["mode"] != "remove" or data["items"] != [] or data["mark_explicit"] != [] or data["steps"] != []:
+            raise PlanRejected("A repair names no items.")
+        return Plan(action, "apt", mode, (), (), _fingerprint(data))
     items = _names(data["items"], "items")
     if len(items) != 1:
         raise PlanRejected("A removal names exactly one item.")
     kept = _names(data["mark_explicit"], "mark_explicit", limit=MAX_KEPT)
     if items[0] in kept:
         raise PlanRejected("The item being removed cannot also be kept.")
+    return Plan(action, "apt", mode, items, kept, _fingerprint(data), _steps(data))
+
+
+def _fingerprint(data: dict) -> str:
     digest = data["fingerprint"]
     if not isinstance(digest, str) or not FINGERPRINT_RE.fullmatch(digest):
         raise PlanRejected("The plan's fingerprint is malformed.")
+    return digest
+
+
+def _steps(data: dict) -> tuple[str, ...]:
     steps = data["steps"]
     if not isinstance(steps, list) or any(n not in APT_STEPS for n in steps) or len(set(steps)) != len(steps):
         raise PlanRejected("The plan's steps are not a list of known cleanup steps.")
-    return Plan(action, "apt", mode, items, kept, digest, tuple(steps))
+    return tuple(steps)
 
 
 def _names(value, field: str, limit: int = 1) -> tuple[str, ...]:

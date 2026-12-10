@@ -26,10 +26,12 @@ class PreviewDialog(Adw.Dialog):
     def __init__(self, backend: SourceBackend, item: InstalledItem,
                  inventory: Sequence[InstalledItem] = (),
                  launcher: Launcher | None = None,
-                 on_removed: Callable[[], None] = lambda: None):
+                 on_removed: Callable[[], None] = lambda: None,
+                 on_repair: Callable[[], None] = lambda: None):
         super().__init__(title=item.name, content_width=480, content_height=560)
         self._launcher = launcher or Launcher()
         self._on_removed = on_removed  # called when something was removed: the list is stale
+        self._on_repair = on_repair  # called when the user chooses Run Repair after a broken result
         self._preview: Preview | None = None  # the Preview on screen, which Confirm sends
         self._operation: OperationWorker | None = None
         self._backend = backend
@@ -307,10 +309,11 @@ class PreviewDialog(Adw.Dialog):
         text = result_text(outcome)
         self._outcome.set_title(text.title)
         self._outcome.set_description(text.description)
-        self._outcome_next = "replan" if text.replan else "retry" if text.retry else "close"
+        self._outcome_next = ("replan" if text.replan else "retry" if text.retry
+                              else "repair" if text.repair else "close")
         self._outcome_button.set_label(
             {"replan": _("Show the fresh preview"), "retry": _("Try again"),
-             "close": _("Close")}[self._outcome_next])
+             "repair": _("Run Repair"), "close": _("Close")}[self._outcome_next])
         self._stack.set_visible_child_name("outcome")
         if outcome.kind is OutcomeKind.DONE:
             self._on_removed()
@@ -320,6 +323,9 @@ class PreviewDialog(Adw.Dialog):
             self._start_operation()  # the same Preview, asked and approved again
         elif self._outcome_next == "replan":
             self._replan()
+        elif self._outcome_next == "repair":
+            self.close()
+            self._on_repair()
         else:
             self.close()
 

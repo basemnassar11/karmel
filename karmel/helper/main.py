@@ -101,6 +101,9 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
                           APT_LISTCHANGES_FRONTEND="none", LC_ALL="C.UTF-8")
     history = HistoryWriter(history_path(mode.test_root), plan.action,
                             HistoryUser(mode.uid, pwd.getpwuid(mode.uid).pw_name), plan.items)
+    if plan.action == "repair":
+        from karmel.helper.repair import repair  # here, not at the top: it uses this module's helpers
+        return repair(plan, system, channel, history)
     return _remove(plan, system, channel, history)
 
 
