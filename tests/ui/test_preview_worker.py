@@ -2,6 +2,7 @@ import threading
 
 from karmel.backends.base import SimulationCancelled, SourceBackend
 from karmel.core.model import InstalledItem, RemovalMode, Simulation, Source
+from karmel.core.protected import MachineFacts
 from karmel.ui.preview_worker import PreviewWorker
 from tests.ui.test_scan_worker import run_until_finished
 
@@ -41,7 +42,7 @@ def test_planning_runs_off_the_ui_thread_and_reports_progress_and_the_preview():
 
     def start(finish):
         done = finish("done")
-        w = PreviewWorker(backend, ITEM, RemovalMode.REMOVE, frozenset({"lib"}),
+        w = PreviewWorker(backend, ITEM, RemovalMode.REMOVE, frozenset({"lib"}), machine=MachineFacts(),
                           on_progress=lambda d, t: progress.append((d, t)),
                           on_done=lambda p: (previews.append(p), done()),
                           on_cancelled=finish("cancelled"), on_failed=finish("failed"))
@@ -61,7 +62,7 @@ def test_planning_can_be_cancelled():
     gate = threading.Event()
 
     def start(finish):
-        w = PreviewWorker(FakeBackend(gate), ITEM, RemovalMode.REMOVE, frozenset(),
+        w = PreviewWorker(FakeBackend(gate), ITEM, RemovalMode.REMOVE, frozenset(), machine=MachineFacts(),
                           on_progress=lambda d, t: None, on_done=finish("done"),
                           on_cancelled=finish("cancelled"), on_failed=finish("failed"))
         w.start()

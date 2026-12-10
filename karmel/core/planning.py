@@ -1,13 +1,25 @@
-"""Removal planning: ask the Source's own resolver, then build the Preview."""
+"""Removal planning: ask the Source's own resolver, then check and build the Preview."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 
 from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
+from karmel.core import protected
+from karmel.core.classification import is_application
 from karmel.core.leftovers import find_leftover_user_data
-from karmel.core.model import InstalledItem, Preview, RemovalMode
+from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
+from karmel.core.protected import MachineFacts
+from karmel.i18n import _
+
+# ponytail: a hand-picked list of the Ubuntu flavours' desktop metapackages.
+DESKTOP_METAPACKAGES = frozenset({
+    "ubuntu-desktop", "ubuntu-desktop-minimal", "kubuntu-desktop", "xubuntu-desktop",
+    "lubuntu-desktop", "ubuntu-mate-desktop", "ubuntu-budgie-desktop",
+    "ubuntu-cinnamon-desktop", "ubuntu-unity-desktop", "ubuntu-studio-desktop",
+})
 
 
 def plan_removal(
@@ -17,17 +29,30 @@ def plan_removal(
     keep: frozenset[str] = frozenset(),
     progress: ProgressFn | None = None,
     cancelled: CancelledFn | None = None,
+    *,
+    machine: MachineFacts,
     inventory: Iterable[InstalledItem] = (),
     home: Path | None = None,
 ) -> Preview:
     """Simulate removing item; `keep` names the Orphaned Dependencies the user unticked.
 
+    The whole removal set (item, Orphaned Dependencies, Dependent Items) is checked
+    against the Protected Item rules; any hit refuses the Removal (Preview.refused).
     Changes nothing. Re-plan with a new `keep` on every tick change.
     With a home folder, the Preview also offers the item's Leftover User Data (read-only);
     `inventory` is every Installed Item, so a folder two items claim is not offered.
     Raises SimulationCancelled when cancelled() turns true.
     """
     sim = backend.simulate(item, mode, keep, progress, cancelled)
+    warnings: tuple[str, ...] = ()
+    if item.source is Source.APT and item.name in DESKTOP_METAPACKAGES:
+        # Keep everything it pulled in: re-plan with every orphan unticked.
+        keep = keep | {i.name for i in sim.orphaned_dependencies}
+        sim = backend.simulate(item, mode, keep, progress, cancelled)
+        # Judge each as it was before the plan marked it Explicitly Installed.
+        apps = sum(is_application(replace(i, explicitly_installed=False))
+                   for i in sim.kept_dependencies)
+        warnings = (_metapackage_warning(item.name, apps),)
     return Preview(
         item=item,
         mode=mode,
@@ -35,6 +60,19 @@ def plan_removal(
         kept_dependencies=sim.kept_dependencies,
         dependent_items=sim.dependent_items,
         space_freed=sim.space_freed,
+        protected_hits=protected.check(
+            (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
+        warnings=warnings,
         leftover_user_data=(
             find_leftover_user_data(item, inventory, home, mode) if home else ()),
     )
+
+
+def _metapackage_warning(name: str, apps: int) -> str:
+    # ponytail: no ngettext until translations start.
+    kept = _("1 app") if apps == 1 else _("{n} apps").format(n=apps)
+    return _(
+        "{name} only exists to install a whole desktop. Removing it keeps {kept} and the "
+        "packages they need, marked as installed by you. Future upgrades will no longer "
+        "remove or replace them when Ubuntu changes the desktop, so they behave differently."
+    ).format(name=name, kept=kept)

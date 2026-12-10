@@ -11,6 +11,7 @@ from gi.repository import GLib
 from karmel.backends.base import SimulationCancelled, SourceBackend
 from karmel.core.model import InstalledItem, Preview, RemovalMode
 from karmel.core.planning import plan_removal
+from karmel.core.protected import MachineFacts
 
 
 class PreviewWorker:
@@ -25,6 +26,7 @@ class PreviewWorker:
         item: InstalledItem,
         mode: RemovalMode,
         keep: frozenset[str],
+        machine: MachineFacts,
         *,
         inventory: Sequence[InstalledItem] = (),
         home: Path | None = None,
@@ -34,6 +36,7 @@ class PreviewWorker:
         on_failed: Callable[[Exception], None],
     ):
         self._args = (backend, item, mode, keep)
+        self._machine = machine
         self._leftovers = {"inventory": inventory, "home": home}
         self._on_progress = on_progress
         self._on_done = on_done
@@ -49,7 +52,9 @@ class PreviewWorker:
 
     def _run(self) -> None:
         try:
-            preview = plan_removal(*self._args, self._progress, self._cancel.is_set, **self._leftovers)
+            preview = plan_removal(
+                *self._args, self._progress, self._cancel.is_set, machine=self._machine,
+                **self._leftovers)
         except SimulationCancelled:
             GLib.idle_add(self._once, self._on_cancelled)
         except Exception as error:  # reported to the UI, which shows it

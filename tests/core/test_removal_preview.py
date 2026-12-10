@@ -6,6 +6,7 @@ from karmel.backends.apt import AptBackend
 from karmel.backends.base import SimulationCancelled
 from karmel.core.model import RemovalMode
 from karmel.core.planning import plan_removal
+from karmel.core.protected import MachineFacts
 
 
 def names(items):
@@ -25,7 +26,7 @@ def machine(apt_root):
 
 def preview(backend, name, mode=RemovalMode.REMOVE, keep=frozenset(), **kw):
     item = next(i for i in backend.list_items() if i.name == name)
-    return plan_removal(backend, item, mode, keep, **kw)
+    return plan_removal(backend, item, mode, keep, machine=MachineFacts(), **kw)
 
 
 def test_orphaned_dependencies_exclude_packages_that_were_already_unused(machine):

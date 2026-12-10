@@ -58,6 +58,8 @@ class AptBackend(SourceBackend):
             has_visible_launcher=launcher is not None,
             in_os_install=pkg.name in initial,
             description=pkg.installed.summary,
+            apt_essential=pkg.essential,
+            apt_priority=pkg.installed.priority,
             icon=_desktop_icon(launcher) if launcher else "",
             launcher_ids=tuple(d.stem for d in desktops),
             wm_classes=tuple(
@@ -119,7 +121,8 @@ class AptBackend(SourceBackend):
 
         ponytail: opens a fresh Cache per call (about half a second on a real
         system) so every re-plan starts clean; keep one open if that gets slow.
-        An apt_pkg.Error (for example an Essential package in the way) propagates.
+        An Essential package that needs the item is reported as a Dependent Item,
+        which the core then refuses as a Protected Item.
         """
         steps = 4
 
@@ -161,8 +164,18 @@ class AptBackend(SourceBackend):
     @staticmethod
     def _removal_set(cache, name, purge, unused_before):
         """Mark name for removal; return (dependents dragged along, orphans)."""
-        with cache.actiongroup():
-            cache[name].mark_delete(auto_fix=True, purge=purge)
+        try:
+            with cache.actiongroup():
+                cache[name].mark_delete(auto_fix=True, purge=purge)
+        except apt_pkg.Error:
+            # The resolver refuses to remove an Essential package that needs name.
+            # Walk the breakage ourselves so the Preview can name what is in the way.
+            cache.clear()
+            with cache.actiongroup():
+                cache[name].mark_delete(auto_fix=False, purge=purge)
+                while broken := [p for p in cache if p.is_inst_broken and not p.marked_delete]:
+                    for p in broken:
+                        p.mark_delete(auto_fix=False, purge=purge)
         dependents = [p for p in cache.get_changes() if p.marked_delete and p.name != name]
         orphans = []
         while True:  # mark_delete does not cascade autoremove, so do it until nothing new

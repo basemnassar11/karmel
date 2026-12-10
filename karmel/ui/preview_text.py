@@ -23,10 +23,19 @@ class ConfirmText:
 
 def confirm_text(preview: Preview) -> ConfirmText:
     """The confirm button names the total. Disabled until Removal itself exists."""
+    if preview.refused:
+        return ConfirmText(
+            _("Remove"), sensitive=False,
+            reason=_("Karmel will not remove this: the computer needs something it would take."))
     n = preview.total_count
     # ponytail: two strings instead of ngettext; add ngettext when translations start.
     label = _("Remove 1 item") if n == 1 else _("Remove {n} items").format(n=n)
     return ConfirmText(label, sensitive=False, reason=_("Removal arrives in a later version"))
+
+
+def refusal_lines(preview: Preview) -> list[str]:
+    """One plain-language line per Protected Item the Removal would take."""
+    return [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
 
 
 def space_text(preview: Preview) -> str:

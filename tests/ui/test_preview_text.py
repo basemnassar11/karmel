@@ -1,7 +1,10 @@
+from dataclasses import replace
 from pathlib import Path
 
-from karmel.core.model import InstalledItem, LeftoverEntry, Preview, RemovalMode, Source
-from karmel.ui.preview_text import confirm_text, leftover_text, space_text
+from karmel.core.model import (
+    InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
+)
+from karmel.ui.preview_text import confirm_text, leftover_text, refusal_lines, space_text
 
 
 def item(name):
@@ -32,6 +35,22 @@ def test_confirm_button_for_a_single_item():
 
 def test_space_freed_is_shown_as_an_estimate():
     assert space_text(preview(freed=400 * 1024)) == "About 409.6 kB will be freed"
+
+
+def test_a_refused_removal_cannot_be_confirmed_and_says_why():
+    refused = replace(preview(), protected_hits=(
+        ProtectedHit(item("sudo"), ("It lets administrators run commands.",)),
+    ))
+
+    text = confirm_text(refused)
+
+    assert text.sensitive is False
+    assert text.reason == "Karmel will not remove this: the computer needs something it would take."
+    assert refusal_lines(refused) == ["sudo: It lets administrators run commands."]
+
+
+def test_a_removal_that_is_not_refused_has_no_refusal_lines():
+    assert refusal_lines(preview()) == []
 
 
 def test_leftover_user_data_row_shows_the_full_path_and_size():

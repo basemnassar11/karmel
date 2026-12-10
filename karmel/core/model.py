@@ -164,6 +164,9 @@ class InstalledItem:
     file_facts: FileFacts | None = None  # AppImage and Manual Install only
     flatpak: FlatpakFacts | None = None  # set for Flatpak items only
     privileges: ShippedPrivileges = field(default_factory=ShippedPrivileges)
+    # APT facts for the Protected Item rules.
+    apt_essential: bool = False  # dpkg's Essential field
+    apt_priority: str = ""  # required, important, standard, optional, extra
     # Names its user data may carry besides the item's own name (Leftover User Data).
     launcher_ids: tuple[str, ...] = ()  # .desktop file names without ".desktop"
     wm_classes: tuple[str, ...] = ()  # StartupWMClass values
@@ -195,6 +198,14 @@ class Simulation:
 
 
 @dataclass(frozen=True)
+class ProtectedHit:
+    """A Protected Item in a removal set, with a plain-language reason for each rule that fired."""
+
+    item: InstalledItem
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class LeftoverEntry:
     """A folder of Leftover User Data offered in the Preview. Nothing here deletes it."""
 
@@ -205,7 +216,11 @@ class LeftoverEntry:
 
 @dataclass(frozen=True)
 class Preview:
-    """The simulated result of a Removal, shown before anything changes."""
+    """The simulated result of a Removal, shown before anything changes.
+
+    protected_hits: Protected Items the Removal would take; any hit refuses it.
+    warnings: plain-language cautions the user reads before confirming.
+    """
 
     item: InstalledItem
     mode: RemovalMode
@@ -213,7 +228,13 @@ class Preview:
     kept_dependencies: tuple[InstalledItem, ...]
     dependent_items: tuple[InstalledItem, ...]
     space_freed: int
+    protected_hits: tuple[ProtectedHit, ...] = ()
+    warnings: tuple[str, ...] = ()
     leftover_user_data: tuple[LeftoverEntry, ...] = ()
+
+    @property
+    def refused(self) -> bool:
+        return bool(self.protected_hits)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:
