@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 
 from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core.classification import is_application
-from karmel.core.model import InstalledItem, Source, TrustRating
+from karmel.core.model import CHECKING, ChecksumCheck, InstalledItem, Source, TrustRating
 from karmel.core.trust import rate
 
 
@@ -27,6 +27,14 @@ class Inventory:
     def visible(self, show_system: bool) -> list[InstalledItem]:
         return self.items if show_system else self.applications
 
+    def apply_checksums(self, results: dict[str, ChecksumCheck]) -> None:
+        """Take in checksum results by APT package name and rate those items again."""
+        self.items = [
+            _rated(replace(i, checksums=results[i.name]))
+            if i.source is Source.APT and i.name in results else i
+            for i in self.items
+        ]
+
 
 def scan(
     backends: Iterable[SourceBackend],
@@ -44,7 +52,11 @@ def scan(
             inventory.unavailable.append(backend.source)
             continue
         inventory.items += [
-            replace(i, trust_rating=TrustRating[rate(i).level.name])  # same four names
+            _rated(replace(i, checksums=CHECKING) if i.source is Source.APT else i)
             for i in backend.list_items(progress, cancelled)
         ]
     return inventory
+
+
+def _rated(item: InstalledItem) -> InstalledItem:
+    return replace(item, trust_rating=TrustRating[rate(item).level.name])  # same four names

@@ -14,8 +14,11 @@ from __future__ import annotations
 import enum
 from collections.abc import Callable
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
-from karmel.core.model import AptRepo, FileFacts, InstalledItem, SnapFacts, Source
+from karmel.core.model import (
+    AptRepo, FileFacts, FlatpakFacts, FlatpakKind, InstalledItem, SnapFacts, Source,
+)
 from karmel.i18n import _
 
 
@@ -46,7 +49,7 @@ class TrustRating:
 class Rule:
     applies: Callable[[InstalledItem], bool]
     highest_level: TrustLevel
-    evidence: str | Callable[[InstalledItem], str]  # a function when the text names facts
+    evidence: str | Callable[[InstalledItem], str]  # a function when it names facts of the item
 
 
 # -- conditions on facts ----------------------------------------------------
@@ -149,6 +152,44 @@ def _privilege_rules() -> tuple[Rule, ...]:
         for parts, text in _PRIVILEGES for archive in (True, False))
 
 
+def _flatpak(item: InstalledItem, keep: Callable[[FlatpakFacts], bool]) -> bool:
+    return item.source is Source.FLATPAK and item.flatpak is not None and keep(item.flatpak)
+
+
+def _on_flathub(f: FlatpakFacts) -> bool:
+    host = urlparse(f.origin_url or "").hostname or ""
+    return host == "flathub.org" or host.endswith(".flathub.org")
+
+
+def _is_app(f: FlatpakFacts) -> bool:
+    return f.kind is FlatpakKind.APP
+
+
+# Permission entries look like "home", "host-os:ro", "!home" (a denial, which never matches).
+def _has_fs(name: str) -> Callable[[FlatpakFacts], bool]:
+    return lambda f: any(e.split(":")[0] == name for e in f.permissions.filesystems)
+
+
+def _talks_to(bus: str) -> Callable[[FlatpakFacts], bool]:
+    return lambda f: any(n == bus and p in ("talk", "own") for n, p in f.permissions.session_bus)
+
+
+# ponytail: permissions come from the app's own metadata; user overrides are not applied.
+SANDBOX_ESCAPES: tuple[tuple[Callable[[FlatpakFacts], bool], str], ...] = (
+    (_has_fs("host"), _("Can access your whole computer's files (host filesystem access).")),
+    (_has_fs("host-os"), _("Can access the system's own files (host-os filesystem access).")),
+    (_has_fs("home"), _("Can access everything in your home folder.")),
+    (lambda f: "all" in f.permissions.devices,
+     _("Can access all devices, including cameras, disks and input devices.")),
+    (_talks_to("org.freedesktop.Flatpak"),
+     _("Can talk to the Flatpak portal, which lets it start programs outside its sandbox.")),
+    (lambda f: "session-bus" in f.permissions.sockets,
+     _("Has full access to the session bus, so it can talk to your other running programs.")),
+    (lambda f: "system-bus" in f.permissions.sockets,
+     _("Has full access to the system bus, so it can talk to system services.")),
+)
+
+
 # -- the rules ---------------------------------------------------------------
 
 RULES: tuple[Rule, ...] = (
@@ -179,6 +220,23 @@ RULES: tuple[Rule, ...] = (
          TrustLevel.UNVERIFIED,
          _("This version is available from no configured repository (a local .deb, "
            "a removed repository, or a version no longer offered).")),
+    # -- integrity: checksums of the installed files (see core/checksums.py) --
+    Rule(lambda i: i.checksums is not None and not i.checksums.done,
+         TrustLevel.TRUSTED,
+         _("Checking…")),
+    Rule(lambda i: bool(i.checksums and i.checksums.failed),
+         TrustLevel.RISKY,
+         lambda i: _("These installed files do not match the checksums of their package: {files}.")
+         .format(files=", ".join(i.checksums.failed))),
+    Rule(lambda i: bool(i.checksums and i.checksums.done and i.checksums.checked
+                        and not i.checksums.failed),
+         TrustLevel.TRUSTED,
+         _("The installed files match the checksums of their package "
+           "(configuration files are not checked).")),
+    Rule(lambda i: bool(i.checksums and i.checksums.unreadable),
+         TrustLevel.TRUSTED,
+         lambda i: _("These files could not be read, so they were not checked: {files}.")
+         .format(files=", ".join(i.checksums.unreadable))),
     # Snap
     Rule(lambda i: _snap(i, lambda f: f.publisher_validation in ("verified", "starred")
                          and f.confinement == "strict")
@@ -224,6 +282,38 @@ RULES: tuple[Rule, ...] = (
          lambda i: _("{path} is setgid, so it runs with its group's privileges "
                      "whoever starts it.").format(path=i.file_facts.path)),
     *_privilege_rules(),
+    # Flatpak
+    Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and f.flathub_verified is True),
+         TrustLevel.TRUSTED,
+         _("Verified on Flathub: Flathub has confirmed the publisher is the app's developer.")),
+    Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and _is_app(f) and f.flathub_verified is False),
+         TrustLevel.LIKELY_SAFE,
+         _("From Flathub, but the publisher is not verified there.")),
+    Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and _is_app(f) and f.flathub_verified is None),
+         TrustLevel.LIKELY_SAFE,
+         _("From Flathub, but verification status unknown offline.")),
+    Rule(lambda i: _flatpak(i, lambda f: _on_flathub(f) and not _is_app(f)
+                            and f.flathub_verified is None),
+         TrustLevel.LIKELY_SAFE,
+         _("From Flathub, which has no publisher verification for runtimes and extensions.")),
+    Rule(lambda i: _flatpak(i, lambda f: bool(f.origin_url) and not _on_flathub(f)
+                            and f.remote_gpg_verify is True),
+         TrustLevel.LIKELY_SAFE,
+         _("From another remote than Flathub whose packages are GPG-verified.")),
+    Rule(lambda i: _flatpak(i, lambda f: f.remote_gpg_verify is False),
+         TrustLevel.UNVERIFIED,
+         _("From a remote that is set up without GPG verification.")),
+    Rule(lambda i: _flatpak(i, lambda f: f.remote_gpg_verify is None),
+         TrustLevel.UNVERIFIED,
+         _("The remote it came from is no longer configured, so nothing vouches for it.")),
+    Rule(lambda i: _flatpak(i, lambda f: f.from_bundle),
+         TrustLevel.UNVERIFIED,
+         _("Installed from a bundle file, not from a remote.")),
+    *(Rule(lambda i, keep=keep: _flatpak(i, keep), TrustLevel.LIKELY_SAFE, text)
+      for keep, text in SANDBOX_ESCAPES),
+    Rule(lambda i: _flatpak(i, lambda f: bool(f.end_of_life)),
+         TrustLevel.LIKELY_SAFE,
+         _("It has reached end of life and no longer gets updates.")),
 )
 
 _NO_RULE = Evidence(
@@ -233,6 +323,7 @@ _NO_RULE = Evidence(
 def rate(item: InstalledItem) -> TrustRating:
     evidence = tuple(
         Evidence(r.evidence(item) if callable(r.evidence) else r.evidence, r.highest_level)
-        for r in RULES if r.applies(item))
+        for r in RULES if r.applies(item)
+    )
     evidence = evidence or (_NO_RULE,)
     return TrustRating(min(e.level for e in evidence), evidence)

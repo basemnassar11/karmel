@@ -136,3 +136,15 @@ def test_reports_an_unsigned_repository_as_unsigned(apt_root):
     (item,) = AptBackend(apt_root.build()).list_items()
 
     assert [(r.origin, r.site, r.signed) for r in item.apt_repos] == [("Evil", "evil.test", False)]
+
+
+def test_launcher_ids_and_window_classes_come_from_the_packages_launchers(apt_root):
+    apt_root.add_installed(
+        "gedit", launcher=desktop_entry(wm_class="Gedit"), launcher_id="org.gnome.gedit")
+    apt_root.add_installed("htop")
+
+    items = {i.name: i for i in AptBackend(apt_root.build()).list_items()}
+
+    assert items["gedit"].launcher_ids == ("org.gnome.gedit",)
+    assert items["gedit"].wm_classes == ("Gedit",)
+    assert items["htop"].launcher_ids == () and items["htop"].wm_classes == ()

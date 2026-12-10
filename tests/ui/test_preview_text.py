@@ -1,5 +1,7 @@
-from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
-from karmel.ui.preview_text import confirm_text, space_text
+from pathlib import Path
+
+from karmel.core.model import InstalledItem, LeftoverEntry, Preview, RemovalMode, Source
+from karmel.ui.preview_text import confirm_text, leftover_text, space_text
 
 
 def item(name):
@@ -30,3 +32,9 @@ def test_confirm_button_for_a_single_item():
 
 def test_space_freed_is_shown_as_an_estimate():
     assert space_text(preview(freed=400 * 1024)) == "About 409.6 kB will be freed"
+
+
+def test_leftover_user_data_row_shows_the_full_path_and_size():
+    entry = LeftoverEntry(Path("/home/me/.config/app"), 2048, ticked=False)
+
+    assert leftover_text(entry) == ("/home/me/.config/app", "2.0\u00a0kB")
