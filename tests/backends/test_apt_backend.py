@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from karmel.backends.apt import AptBackend
@@ -94,3 +96,25 @@ def test_simulate_and_execute_are_not_implemented_yet(apt_root):
 
 def test_backend_is_unavailable_without_a_dpkg_database(tmp_path):
     assert AptBackend(tmp_path).is_available() is False
+
+
+def test_details_facts_are_reported(apt_root):
+    apt_root.add_installed(
+        "gedit", description="Text editor", launcher=desktop_entry(icon="org.gnome.gedit"),
+        installed_at=datetime(2025, 3, 4, 12, 0, tzinfo=timezone.utc),
+    )
+
+    (item,) = AptBackend(apt_root.build()).list_items()
+
+    assert item.description == "Text editor"
+    assert item.icon == "org.gnome.gedit"
+    assert item.installed_or_updated == datetime(2025, 3, 4, 12, 0, tzinfo=timezone.utc)
+
+
+def test_missing_details_facts_stay_empty(apt_root):
+    apt_root.add_installed("htop")
+
+    (item,) = AptBackend(apt_root.build()).list_items()
+
+    assert item.icon is None
+    assert item.trust_rating is None

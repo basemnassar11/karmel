@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from gi.repository import Adw, Gio, GObject, Gtk
 
-from karmel.core.classification import is_application
+from karmel.core.browse import SortKey, View, browse, ratings_available
 from karmel.core.inventory import Inventory
-from karmel.core.model import InstalledItem
+from karmel.core.model import InstalledItem, Source, TrustRating
 from karmel.i18n import _
+from karmel.ui.details_text import details, sort_label
 from karmel.ui.row_text import describe
 from karmel.ui.scan_worker import ScanWorker
 
@@ -26,12 +27,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._backends = backends
         self._worker: ScanWorker | None = None
 
+        self._inventory = Inventory()
         self._store = Gio.ListStore.new(ItemObject)
-        self._filter = Gtk.CustomFilter.new(self._matches)
-        self._model = Gtk.FilterListModel(model=self._store, filter=self._filter)
 
         self._show_system = Gtk.ToggleButton(label=_("Show system packages"))
-        self._show_system.connect("toggled", lambda _b: self._filter.changed(Gtk.FilterChange.DIFFERENT))
+        self._show_system.connect("toggled", lambda _b: self._refresh())
         header = Adw.HeaderBar()
         header.pack_end(self._show_system)
 
@@ -40,9 +40,14 @@ class MainWindow(Adw.ApplicationWindow):
         self._stack.add_named(self._build_list_page(), "list")
         self._stack.add_named(self._build_message_page(), "message")
 
+        self._split = Adw.OverlaySplitView(sidebar_position=Gtk.PackType.END, show_sidebar=False)
+        self._split.set_content(self._stack)
+        self._split.set_sidebar(self._build_details_pane())
+
         view = Adw.ToolbarView()
         view.add_top_bar(header)
-        view.set_content(self._stack)
+        view.add_top_bar(self._build_controls())
+        view.set_content(self._split)
         self.set_content(view)
 
         self._start_scan()
@@ -59,12 +64,49 @@ class MainWindow(Adw.ApplicationWindow):
         box.append(cancel)
         return box
 
+    def _build_controls(self) -> Gtk.Widget:
+        """Search box, Source and Trust Rating filters, sort order."""
+        self._search = Gtk.SearchEntry(hexpand=True, placeholder_text=_("Search name and description"))
+        self._search.connect("search-changed", lambda _e: self._refresh())
+
+        self._sources = [None, *Source]
+        self._source = self._dropdown([_("All sources"), *(s.label for s in Source)])
+        self._ratings = [None, *TrustRating]
+        self._trust = self._dropdown([_("Any trust rating"), *(r.label for r in TrustRating)])
+        self._trust.set_sensitive(False)  # until the trust engine has rated something
+        self._trust.set_tooltip_text(_("Trust ratings are not available yet"))
+        self._sorts = list(SortKey)
+        self._sort = self._dropdown([sort_label(k) for k in self._sorts])
+        self._descending = Gtk.ToggleButton(icon_name="view-sort-descending-symbolic",
+                                            tooltip_text=_("Reverse the order"))
+        self._descending.connect("toggled", lambda _b: self._refresh())
+
+        bar = Gtk.Box(spacing=6, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
+        for widget in (self._search, self._source, self._trust, self._sort, self._descending):
+            bar.append(widget)
+        return bar
+
+    def _dropdown(self, labels: list[str]) -> Gtk.DropDown:
+        dropdown = Gtk.DropDown(model=Gtk.StringList.new(labels))
+        dropdown.connect("notify::selected", lambda *_a: self._refresh())
+        return dropdown
+
     def _build_list_page(self) -> Gtk.Widget:
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", self._setup_row)
         factory.connect("bind", self._bind_row)
-        listview = Gtk.ListView(model=Gtk.NoSelection(model=self._model), factory=factory)
+        self._selection = Gtk.SingleSelection(model=self._store, autoselect=False, can_unselect=True)
+        self._selection.connect("notify::selected-item", lambda *_a: self._show_details())
+        listview = Gtk.ListView(model=self._selection, factory=factory)
         return Gtk.ScrolledWindow(child=listview, vexpand=True)
+
+    def _build_details_pane(self) -> Gtk.Widget:
+        self._icon = Gtk.Image(pixel_size=64, margin_top=12)
+        self._facts = Gtk.Grid(row_spacing=8, column_spacing=12, margin_start=12, margin_end=12, margin_bottom=12)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, width_request=280)
+        box.append(self._icon)
+        box.append(self._facts)
+        return Gtk.ScrolledWindow(child=box)
 
     def _build_message_page(self) -> Gtk.Widget:
         self._message = Adw.StatusPage()
@@ -100,8 +142,39 @@ class MainWindow(Adw.ApplicationWindow):
         subtitle.set_label(described.subtitle)
         size.set_label(described.size)
 
-    def _matches(self, obj: ItemObject) -> bool:
-        return self._show_system.get_active() or is_application(obj.item)
+    # -- browsing ---------------------------------------------------------
+
+    def _view(self) -> View:
+        return View(
+            text=self._search.get_text(),
+            source=self._sources[self._source.get_selected()],
+            trust=self._ratings[self._trust.get_selected()],
+            sort=self._sorts[self._sort.get_selected()],
+            descending=self._descending.get_active(),
+        )
+
+    def _refresh(self) -> None:
+        items = browse(self._inventory.visible(self._show_system.get_active()), self._view())
+        self._store.splice(0, self._store.get_n_items(), [ItemObject(i) for i in items])
+
+    def _show_details(self) -> None:
+        selected = self._selection.get_selected_item()
+        self._split.set_show_sidebar(selected is not None)
+        if selected is None:
+            return
+        item = selected.item
+        if item.icon and item.icon.startswith("/"):
+            self._icon.set_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(item.icon)))
+        else:
+            self._icon.set_from_icon_name(item.icon or "application-x-executable")
+        while child := self._facts.get_first_child():
+            self._facts.remove(child)
+        for row, (label, value) in enumerate(details(item)):
+            name = Gtk.Label(label=label, xalign=0, yalign=0, halign=Gtk.Align.START)
+            name.add_css_class("dim-label")
+            text = Gtk.Label(label=value, xalign=0, hexpand=True, wrap=True, selectable=True)
+            self._facts.attach(name, 0, row, 1, 1)
+            self._facts.attach(text, 1, row, 1, 1)
 
     # -- scanning -----------------------------------------------------------
 
@@ -121,8 +194,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._progress.set_fraction(done / total if total else 1)
 
     def _on_done(self, inventory: Inventory) -> None:
-        items = sorted(inventory.items, key=lambda i: i.name.casefold())
-        self._store.splice(0, self._store.get_n_items(), [ItemObject(i) for i in items])
+        self._inventory = inventory
+        rated = ratings_available(inventory.items)
+        self._trust.set_sensitive(rated)
+        self._trust.set_tooltip_text(None if rated else _("Trust ratings are not available yet"))
+        self._refresh()
         self._stack.set_visible_child_name("list")
 
     def _show_message(self, title: str, description: str) -> None:

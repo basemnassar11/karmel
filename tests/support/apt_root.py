@@ -8,6 +8,8 @@ state with the add_* methods, then call build() to get the root path.
 from __future__ import annotations
 
 import gzip
+import os
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -37,6 +39,7 @@ class AptRoot:
     _initial: set[str] = field(default_factory=set)
     _files: dict[str, list[str]] = field(default_factory=dict)
     _desktop: dict[str, str] = field(default_factory=dict)
+    _installed_at: dict[str, datetime] = field(default_factory=dict)
 
     def add_installed(
         self,
@@ -52,6 +55,7 @@ class AptRoot:
         depends: str = "",
         description: str = "A fixture package",
         launcher: str | None = None,
+        installed_at: datetime | None = None,
     ) -> None:
         """Add a package to the dpkg status file.
 
@@ -59,6 +63,7 @@ class AptRoot:
         in_os_install: present in the installer's initial package status.
         launcher: the text of the package's .desktop file, installed under
         /usr/share/applications (see desktop_entry()).
+        installed_at: when dpkg last installed it (the mtime of its .list file).
         """
         self._installed.append(
             _Package(name, version, installed_size_kb, section, priority,
@@ -68,6 +73,8 @@ class AptRoot:
             self._auto.add(name)
         if in_os_install:
             self._initial.add(name)
+        if installed_at is not None:
+            self._installed_at[name] = installed_at
         if launcher is not None:
             app = f"/usr/share/applications/{name}.desktop"
             self._files[name] = ["/usr", "/usr/share", app]
@@ -106,17 +113,22 @@ class AptRoot:
         )
         with gzip.open(root / "var/log/installer/initial-status.gz", "wt") as f:
             f.write(initial)
-        for name, files in self._files.items():
-            (root / f"var/lib/dpkg/info/{name}.list").write_text("\n".join(files) + "\n")
+        for p in self._installed:
+            listing = root / f"var/lib/dpkg/info/{p.name}.list"
+            listing.write_text("\n".join(self._files.get(p.name, [])) + "\n")
+            if p.name in self._installed_at:
+                ts = self._installed_at[p.name].timestamp()
+                os.utime(listing, (ts, ts))
         for app, text in self._desktop.items():
             (root / app.lstrip("/")).write_text(text)
         return root
 
 
-def desktop_entry(*, no_display: bool = False) -> str:
+def desktop_entry(*, no_display: bool = False, icon: str | None = None) -> str:
     return (
         "[Desktop Entry]\nType=Application\nName=Fixture App\nExec=fixture\n"
         + ("NoDisplay=true\n" if no_display else "")
+        + (f"Icon={icon}\n" if icon else "")
     )
 
 
