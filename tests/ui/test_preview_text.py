@@ -1,0 +1,32 @@
+from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
+from karmel.ui.preview_text import confirm_text, space_text
+
+
+def item(name):
+    return InstalledItem(name, "1", Source.APT, 0, True)
+
+
+def preview(orphans=0, dependents=0, freed=0):
+    return Preview(
+        item=item("app"), mode=RemovalMode.REMOVE,
+        orphaned_dependencies=tuple(item(f"o{i}") for i in range(orphans)),
+        kept_dependencies=(),
+        dependent_items=tuple(item(f"d{i}") for i in range(dependents)),
+        space_freed=freed,
+    )
+
+
+def test_confirm_button_names_the_total_and_is_disabled_for_now():
+    text = confirm_text(preview(orphans=20, dependents=10))
+
+    assert text.label == "Remove 31 items"
+    assert text.sensitive is False
+    assert text.reason == "Removal arrives in a later version"
+
+
+def test_confirm_button_for_a_single_item():
+    assert confirm_text(preview()).label == "Remove 1 item"
+
+
+def test_space_freed_is_shown_as_an_estimate():
+    assert space_text(preview(freed=400 * 1024)) == "About 409.6 kB will be freed"

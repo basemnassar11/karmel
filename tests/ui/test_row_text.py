@@ -50,3 +50,14 @@ def test_the_note_says_heuristic_not_malware_scan_and_nothing_is_sent():
     assert "heuristic" in note
     assert "not a malware scan" in note
     assert "never sent" in note
+
+
+def test_row_marks_a_flatpak_as_system_or_user_installation():
+    from karmel.core.model import FlatpakFacts, FlatpakKind
+
+    def flatpak(per_user):
+        return item(source=Source.FLATPAK, flatpak=FlatpakFacts(
+            "app/a.B/x86_64/stable", FlatpakKind.APP, per_user, "flathub"))
+
+    assert "User installation" in describe(flatpak(True)).subtitle
+    assert "System installation" in describe(flatpak(False)).subtitle
