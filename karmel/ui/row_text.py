@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from karmel.core.model import InstalledItem
+from karmel.core.model import InstalledItem, Source
 from karmel.i18n import _
 
 
@@ -24,3 +24,12 @@ def describe(item: InstalledItem) -> RowText:
         subtitle=" · ".join((item.version, item.source.label, how)),
         size=GLib.format_size(item.installed_size),
     )
+
+
+def unavailable_notice(unavailable: list[Source]) -> str:
+    """The banner text for Sources missing from this machine; empty if none are."""
+    if not unavailable:
+        return ""
+    names = ", ".join(s.label for s in unavailable)
+    template = _("{sources} is unavailable") if len(unavailable) == 1 else _("{sources} are unavailable")
+    return template.format(sources=names)
