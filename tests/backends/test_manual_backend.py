@@ -117,3 +117,13 @@ def test_an_env_prefix_in_exec_is_skipped_when_matching_an_opt_dir(fs):
 def test_the_machine_without_any_of_it_lists_nothing(fs):
     assert listed(fs) == []
     assert ManualInstallBackend(fs.root, fs.home).is_available()
+
+
+def test_an_unowned_launcher_reports_its_id_and_window_class(fs):
+    fs.launcher("~/.local/share/applications/org.example.Tool.desktop",
+                extra="StartupWMClass=ExampleTool\n")
+
+    (item,) = listed(fs)
+
+    assert item.launcher_ids == ("org.example.Tool",)
+    assert item.wm_classes == ("ExampleTool",)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 
 class Source(enum.Enum):
@@ -77,10 +78,24 @@ class FlatpakFacts:
     permissions: FlatpakPermissions = field(default_factory=FlatpakPermissions)
     end_of_life: str | None = None  # reason (or the ref that replaces it)
     flathub_verified: bool | None = None  # None: local metadata cannot tell
+    from_bundle: bool = False  # its remote has no URL: installed from a .flatpak bundle file
 
     @property
     def installation_label(self) -> str:
         return "user" if self.per_user else "system"
+
+
+@dataclass(frozen=True)
+class ChecksumCheck:
+    """Where verifying an APT item's installed files against its package checksums stands."""
+
+    done: bool = True
+    checked: int = 0  # files compared (configuration files and unreadable files excluded)
+    failed: tuple[str, ...] = ()  # absolute paths whose content differs from the package's
+    unreadable: tuple[str, ...] = ()  # files the user may not read: noted, never a failure
+
+
+CHECKING = ChecksumCheck(done=False)
 
 
 @dataclass(frozen=True)
@@ -131,11 +146,15 @@ class InstalledItem:
     channel: str = ""
     snap: SnapFacts | None = None  # set for Snap items only
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
+    checksums: ChecksumCheck | None = None  # APT only; None when not verified or not applicable
     file_facts: FileFacts | None = None  # AppImage and Manual Install only
     flatpak: FlatpakFacts | None = None  # set for Flatpak items only
     # APT facts for the Protected Item rules.
     apt_essential: bool = False  # dpkg's Essential field
     apt_priority: str = ""  # required, important, standard, optional, extra
+    # Names its user data may carry besides the item's own name (Leftover User Data).
+    launcher_ids: tuple[str, ...] = ()  # .desktop file names without ".desktop"
+    wm_classes: tuple[str, ...] = ()  # StartupWMClass values
 
 
 class RemovalMode(enum.Enum):
@@ -172,6 +191,15 @@ class ProtectedHit:
 
 
 @dataclass(frozen=True)
+class LeftoverEntry:
+    """A folder of Leftover User Data offered in the Preview. Nothing here deletes it."""
+
+    path: Path
+    size: int  # bytes
+    ticked: bool  # pre-ticked: only under "Remove completely"
+
+
+@dataclass(frozen=True)
 class Preview:
     """The simulated result of a Removal, shown before anything changes.
 
@@ -187,6 +215,7 @@ class Preview:
     space_freed: int
     protected_hits: tuple[ProtectedHit, ...] = ()
     warnings: tuple[str, ...] = ()
+    leftover_user_data: tuple[LeftoverEntry, ...] = ()
 
     @property
     def refused(self) -> bool:

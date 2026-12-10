@@ -1,7 +1,10 @@
 from dataclasses import replace
+from pathlib import Path
 
-from karmel.core.model import InstalledItem, Preview, ProtectedHit, RemovalMode, Source
-from karmel.ui.preview_text import confirm_text, refusal_lines, space_text
+from karmel.core.model import (
+    InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
+)
+from karmel.ui.preview_text import confirm_text, leftover_text, refusal_lines, space_text
 
 
 def item(name):
@@ -48,3 +51,9 @@ def test_a_refused_removal_cannot_be_confirmed_and_says_why():
 
 def test_a_removal_that_is_not_refused_has_no_refusal_lines():
     assert refusal_lines(preview()) == []
+
+
+def test_leftover_user_data_row_shows_the_full_path_and_size():
+    entry = LeftoverEntry(Path("/home/me/.config/app"), 2048, ticked=False)
+
+    assert leftover_text(entry) == ("/home/me/.config/app", "2.0\u00a0kB")

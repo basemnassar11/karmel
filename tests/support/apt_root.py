@@ -8,6 +8,7 @@ state with the add_* methods, then call build() to get the root path.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import os
 from datetime import datetime
 from dataclasses import dataclass, field
@@ -55,6 +56,18 @@ class AptRoot:
     _files: dict[str, list[str]] = field(default_factory=dict)
     _desktop: dict[str, str] = field(default_factory=dict)
     _installed_at: dict[str, datetime] = field(default_factory=dict)
+    _payload: dict[str, dict[str, bytes]] = field(default_factory=dict)
+    _conffiles: dict[str, list[str]] = field(default_factory=dict)
+
+    def add_payload(self, name: str, files: dict[str, bytes], *, conffiles: tuple[str, ...] = ()) -> None:
+        """Give an added package real files (path -> content) under the root.
+
+        build() writes them and the package's md5sums (conffiles included, as
+        dpkg-deb does) from this content; change a file afterwards to make it
+        fail its checksum.
+        """
+        self._payload[name] = files
+        self._conffiles[name] = list(conffiles)
 
     def add_installed(
         self,
@@ -70,6 +83,7 @@ class AptRoot:
         depends: str = "",
         description: str = "A fixture package",
         launcher: str | None = None,
+        launcher_id: str | None = None,
         installed_at: datetime | None = None,
         repos: tuple[Repo, ...] = (),
     ) -> None:
@@ -78,7 +92,8 @@ class AptRoot:
         auto: pulled in as a dependency (listed in apt's extended_states).
         in_os_install: present in the installer's initial package status.
         launcher: the text of the package's .desktop file, installed under
-        /usr/share/applications (see desktop_entry()).
+        /usr/share/applications (see desktop_entry()), as <launcher_id>.desktop
+        (the package name by default).
         installed_at: when dpkg last installed it (the mtime of its .list file).
         repos: the repositories offering exactly this version; none means a
         local .deb or a repository that has since been removed.
@@ -94,7 +109,7 @@ class AptRoot:
         if installed_at is not None:
             self._installed_at[name] = installed_at
         if launcher is not None:
-            app = f"/usr/share/applications/{name}.desktop"
+            app = f"/usr/share/applications/{launcher_id or name}.desktop"
             self._files[name] = ["/usr", "/usr/share", app]
             self._desktop[app] = launcher
 
@@ -142,6 +157,16 @@ class AptRoot:
             if p.name in self._installed_at:
                 ts = self._installed_at[p.name].timestamp()
                 os.utime(listing, (ts, ts))
+        info = root / "var/lib/dpkg/info"
+        for name, files in self._payload.items():
+            for path, content in files.items():
+                target = root / path.lstrip("/")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+            (info / f"{name}.md5sums").write_text("".join(
+                f"{hashlib.md5(c).hexdigest()}  {p.lstrip('/')}\n" for p, c in files.items()))
+            if self._conffiles[name]:
+                (info / f"{name}.conffiles").write_text("\n".join(self._conffiles[name]) + "\n")
         for app, text in self._desktop.items():
             (root / app.lstrip("/")).write_text(text)
         return root
@@ -167,11 +192,14 @@ def _sources_line(repo: Repo) -> str:
     return f"deb [trusted={trust}] http://{repo.site}/ubuntu {repo.suite} {repo.component}\n"
 
 
-def desktop_entry(*, no_display: bool = False, icon: str | None = None) -> str:
+def desktop_entry(
+    *, no_display: bool = False, icon: str | None = None, wm_class: str | None = None
+) -> str:
     return (
         "[Desktop Entry]\nType=Application\nName=Fixture App\nExec=fixture\n"
         + ("NoDisplay=true\n" if no_display else "")
         + (f"Icon={icon}\n" if icon else "")
+        + (f"StartupWMClass={wm_class}\n" if wm_class else "")
     )
 
 

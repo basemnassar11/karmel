@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from gi.repository import GLib
 
@@ -27,6 +28,8 @@ class PreviewWorker:
         keep: frozenset[str],
         machine: MachineFacts,
         *,
+        inventory: Sequence[InstalledItem] = (),
+        home: Path | None = None,
         on_progress: Callable[[int, int], None],
         on_done: Callable[[Preview], None],
         on_cancelled: Callable[[], None],
@@ -34,6 +37,7 @@ class PreviewWorker:
     ):
         self._args = (backend, item, mode, keep)
         self._machine = machine
+        self._leftovers = {"inventory": inventory, "home": home}
         self._on_progress = on_progress
         self._on_done = on_done
         self._on_cancelled = on_cancelled
@@ -49,7 +53,8 @@ class PreviewWorker:
     def _run(self) -> None:
         try:
             preview = plan_removal(
-                *self._args, self._progress, self._cancel.is_set, machine=self._machine)
+                *self._args, self._progress, self._cancel.is_set, machine=self._machine,
+                **self._leftovers)
         except SimulationCancelled:
             GLib.idle_add(self._once, self._on_cancelled)
         except Exception as error:  # reported to the UI, which shows it

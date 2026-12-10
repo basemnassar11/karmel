@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
+from pathlib import Path
 
 from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core import protected
 from karmel.core.classification import is_application
+from karmel.core.leftovers import find_leftover_user_data
 from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
 from karmel.core.protected import MachineFacts
 from karmel.i18n import _
@@ -28,12 +31,16 @@ def plan_removal(
     cancelled: CancelledFn | None = None,
     *,
     machine: MachineFacts,
+    inventory: Iterable[InstalledItem] = (),
+    home: Path | None = None,
 ) -> Preview:
     """Simulate removing item; `keep` names the Orphaned Dependencies the user unticked.
 
     The whole removal set (item, Orphaned Dependencies, Dependent Items) is checked
     against the Protected Item rules; any hit refuses the Removal (Preview.refused).
     Changes nothing. Re-plan with a new `keep` on every tick change.
+    With a home folder, the Preview also offers the item's Leftover User Data (read-only);
+    `inventory` is every Installed Item, so a folder two items claim is not offered.
     Raises SimulationCancelled when cancelled() turns true.
     """
     sim = backend.simulate(item, mode, keep, progress, cancelled)
@@ -56,6 +63,8 @@ def plan_removal(
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
         warnings=warnings,
+        leftover_user_data=(
+            find_leftover_user_data(item, inventory, home, mode) if home else ()),
     )
 
 

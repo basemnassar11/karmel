@@ -113,3 +113,22 @@ def test_planning_reports_progress_and_can_be_cancelled(machine):
 
     with pytest.raises(SimulationCancelled):
         preview(machine, "app-a", cancelled=lambda: True)
+
+
+def test_the_preview_offers_leftover_user_data_ticked_only_when_removing_completely(machine, fs):
+    fs.file("~/.config/app-a/settings", b"1234")
+    fs.directory("~/.config/other")  # belongs to another item
+    fs.directory("~/.config/unrelated")
+    items = machine.list_items()
+
+    def leftovers(mode):
+        p = preview(machine, "app-a", mode, inventory=items, home=fs.home)
+        return [(e.path, e.size, e.ticked) for e in p.leftover_user_data]
+
+    path = fs.home / ".config/app-a"
+    assert leftovers(RemovalMode.REMOVE) == [(path, 4, False)]
+    assert leftovers(RemovalMode.REMOVE_COMPLETELY) == [(path, 4, True)]
+
+
+def test_the_preview_without_a_home_offers_no_leftover_user_data(machine):
+    assert preview(machine, "app-a").leftover_user_data == ()
