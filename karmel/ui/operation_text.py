@@ -44,6 +44,10 @@ def result_text(outcome: Outcome) -> ResultText:
         text = f"{removed} {freed}"
         if outcome.trashed:
             text += " " + _("Leftover User Data: moved to Trash; empty Trash to free it.")
+        if outcome.files_trashed:
+            text += " " + _("Files and launchers: moved to Trash; empty Trash to free it.")
+        if outcome.files_failed:
+            text += " " + _("Could not remove: {paths}.").format(paths=", ".join(outcome.files_failed))
         if outcome.trash_failed:
             text += " " + _("Could not move to Trash: {paths}.").format(paths=", ".join(outcome.trash_failed))
         return ResultText(_("Removed"), text)

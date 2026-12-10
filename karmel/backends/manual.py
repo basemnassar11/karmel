@@ -23,7 +23,7 @@ from karmel.i18n import _
 _USR_LOCAL_BIN_DIRS = ("bin", "sbin", "games")
 _USR_LOCAL_STANDARD = {"bin", "sbin", "games", "lib", "libexec", "share", "etc",
                        "include", "src", "man"}
-_DPKG_PREFIXES = ("/usr/share/applications/", "/usr/local/", "/opt/")
+_DPKG_PREFIXES = ("/usr/share/applications/", "/etc/xdg/autostart/", "/usr/local/", "/opt/")
 
 
 class ManualInstallBackend(SourceBackend):
@@ -118,20 +118,7 @@ class ManualInstallBackend(SourceBackend):
             return str(path)
 
     def _package_owned(self) -> set[str]:
-        """Paths of interest that a deb owns, from dpkg's info/*.list files.
-
-        For /opt only the top directory is kept: /opt/<x> is owned if any file below it is.
-        """
-        owned: set[str] = set()
-        for listing in (self._root / "var/lib/dpkg/info").glob("*.list"):
-            try:
-                lines = listing.read_text(errors="replace").splitlines()
-            except OSError:
-                continue
-            for line in lines:
-                if line.startswith(_DPKG_PREFIXES):
-                    owned.add("/".join(line.split("/")[:3]) if line.startswith("/opt/") else line)
-        return owned
+        return package_owned(self._root)
 
     def simulate(self, item, mode, keep=frozenset(), progress=None, cancelled=None) -> Simulation:
         """/opt/<dir> goes as one directory, an unowned launcher by itself; /usr/local never.
@@ -151,6 +138,24 @@ class ManualInstallBackend(SourceBackend):
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("Manual Install execution arrives with the Removal ticket")
+
+
+def package_owned(root: Path) -> set[str]:
+    """Paths of interest that a deb owns, from dpkg's info/*.list files (logical paths).
+
+    For /opt only the top directory is kept: /opt/<x> is owned if any file below it is.
+    The helper asks this again before it deletes anything as root.
+    """
+    owned: set[str] = set()
+    for listing in (root / "var/lib/dpkg/info").glob("*.list"):
+        try:
+            lines = listing.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if line.startswith(_DPKG_PREFIXES):
+                owned.add("/".join(line.split("/")[:3]) if line.startswith("/opt/") else line)
+    return owned
 
 
 def _subdirs(folder: Path) -> list[Path]:

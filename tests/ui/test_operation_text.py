@@ -95,3 +95,18 @@ def test_a_folder_that_could_not_be_trashed_is_named():
 
     assert "Could not move to Trash: /home/u/.cache/app." in text.description
     assert "moved to Trash" not in text.description.replace("Could not move to Trash", "")
+
+
+def test_files_moved_to_the_trash_are_summarised_apart_from_leftover_data():
+    text = result_text(Outcome(OutcomeKind.DONE, removed=("Krita",), files_trashed=("/home/u/Krita.AppImage",)))
+
+    assert text.description == ("1 item was removed. No space was freed. "
+                                "Files and launchers: moved to Trash; empty Trash to free it.")
+
+
+def test_a_launcher_that_could_not_be_removed_is_named_and_the_removal_still_reads_as_done():
+    text = result_text(Outcome(OutcomeKind.DONE, removed=("acme",),
+                               files_failed=("/home/u/.config/autostart/acme.desktop",)))
+
+    assert text.title == "Removed"
+    assert "Could not remove: /home/u/.config/autostart/acme.desktop." in text.description

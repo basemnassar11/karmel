@@ -118,7 +118,12 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
         return repair(plan, system, channel, history)
     user = pwd.getpwuid(mode.uid)
     home = Path(environ[TEST_HOME_VAR]) if mode.test_root and TEST_HOME_VAR in environ else Path(user.pw_dir)
-    return _remove(plan, system, channel, history, UserSide(mode.uid, user.pw_name, home))
+    side = UserSide(mode.uid, user.pw_name, home)
+    if plan.source != "apt":  # an AppImage or Manual Install: files, not packages
+        from karmel.helper.file_items import TEST_TOOLS_VAR, remove_files
+        tools = Path(environ[TEST_TOOLS_VAR]) if mode.test_root and TEST_TOOLS_VAR in environ else Path("/usr/bin")
+        return remove_files(plan, channel, history, side, mode.test_root or Path("/"), tools)
+    return _remove(plan, system, channel, history, side)
 
 
 def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWriter,

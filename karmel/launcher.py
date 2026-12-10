@@ -61,6 +61,8 @@ class Outcome:
     removed: tuple[str, ...] = ()
     trashed: tuple[str, ...] = ()  # Leftover User Data folders moved to the Trash
     trash_failed: tuple[str, ...] = ()  # folders it could not move
+    files_trashed: tuple[str, ...] = ()  # an AppImage, launchers and icons moved to the Trash
+    files_failed: tuple[str, ...] = ()  # launchers and icons it could not remove (the item itself went)
 
     @property
     def nothing_changed(self) -> bool:
@@ -159,13 +161,19 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
             kind, result.get("message", ""), space_freed=_int(result.get("space_freed")),
             removed=tuple(n for n in result.get("removed", []) if isinstance(n, str)),
             trashed=tuple(p for p in result.get("trashed", []) if isinstance(p, str)),
-            trash_failed=tuple(f["path"] for f in result.get("user_data_failed", [])
-                               if isinstance(f, dict) and isinstance(f.get("path"), str)))
+            trash_failed=_paths(result.get("user_data_failed", [])),
+            files_trashed=tuple(p for p in result.get("files_trashed", []) if isinstance(p, str)),
+            files_failed=_paths(result.get("files_failed", [])))
     if kind is not None and kind is not OutcomeKind.DONE and code != Exit.OK:
         return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")))
     # No result line, or one that contradicts the exit code: say what is known, not a guess.
     return Outcome(OutcomeKind.FAILED, _("The helper stopped without a clear result. {detail}").format(
         detail=detail.strip()), state=_("The state of the software is unknown. Run Repair to check it."))
+
+
+def _paths(failures) -> tuple[str, ...]:
+    """The paths in a result's list of {"path", "reason"} failures."""
+    return tuple(f["path"] for f in failures if isinstance(f, dict) and isinstance(f.get("path"), str))
 
 
 def _int(value) -> int:
