@@ -195,6 +195,7 @@ class CleanupEntry:
     name: str
     size: int  # bytes
     detail: str = ""  # what tells entries of one name apart, e.g. "Revision 9303"
+    revision: str = ""  # a snap revision, for the helper (detail is translated text)
 
 
 @dataclass(frozen=True)

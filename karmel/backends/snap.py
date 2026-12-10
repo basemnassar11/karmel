@@ -93,7 +93,7 @@ class SnapBackend(SourceBackend):
             used_by=self._content_consumers(item.name),
             old_revisions=tuple(
                 CleanupEntry(s["name"], s.get("installed-size", 0),
-                             _("Revision {rev}").format(rev=s["revision"]))
+                             _("Revision {rev}").format(rev=s["revision"]), s["revision"])
                 for s in old),
         )
 

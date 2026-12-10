@@ -214,7 +214,9 @@ class PreviewDialog(Adw.Dialog):
     def _add_cleanup_group(self, preview: Preview) -> None:
         """Cleanup Steps: each ticked by default and expandable to the items it would remove.
 
-        Only the AppImage and Manual Install step (launchers and icons) runs so far.
+        Confirming runs the ticked steps after the Removal: a snap's old revisions, the APT
+        steps and an AppImage's or Manual Install's launchers and icons (the left-behind step is
+        not wired up yet).
         """
         if not preview.cleanup_steps:
             return
@@ -267,6 +269,12 @@ class PreviewDialog(Adw.Dialog):
 
     # -- running the Operation ---------------------------------------------------
 
+    def _ticked_steps(self, preview: Preview) -> list[CleanupKind]:
+        """The Cleanup Steps to run after the Removal: those with something to clean and still
+        ticked. A step skipped for a Protected Item is sent too, so the summary can say so."""
+        return [s.kind for s in preview.cleanup_steps
+                if s.entries and (s.skipped or self._step_ticks.get(s.kind, True))]
+
     def _start_operation(self) -> None:
         """Confirm: send exactly the Preview on screen. pkexec shows the password dialog."""
         preview = self._preview
@@ -280,13 +288,10 @@ class PreviewDialog(Adw.Dialog):
         self._op_progress.set_fraction(0)
         self._stack.set_visible_child_name("operating")
         self._operation = OperationWorker(
-            self._launcher, plan_from_preview(preview, self._ticked_leftovers(preview), self._ticked_steps(preview)),
+            self._launcher,
+            plan_from_preview(preview, self._ticked_leftovers(preview), self._ticked_steps(preview)),
             on_event=self._on_operation_event, on_done=self._on_operation_done)
         self._operation.start()
-
-    def _ticked_steps(self, preview: Preview) -> list[CleanupKind]:
-        """The Cleanup Steps left ticked on screen (a skipped step never is)."""
-        return [s.kind for s in preview.cleanup_steps if s.ticked and self._step_ticks.get(s.kind, True)]
 
     def _ticked_leftovers(self, preview: Preview) -> list[Path]:
         """The Leftover User Data left ticked on screen, which the helper moves to the Trash."""

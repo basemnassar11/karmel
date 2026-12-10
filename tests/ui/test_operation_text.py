@@ -1,5 +1,6 @@
 import pytest
 
+from karmel.helper.protocol import StepResult
 from karmel.launcher import Outcome, OutcomeKind
 from karmel.ui.operation_text import CANCEL_BLOCKED_REASON, cancel_state, phase_text, result_text
 
@@ -17,13 +18,13 @@ def test_success_names_what_went_and_the_space_measured():
     text = result_text(Outcome(OutcomeKind.DONE, space_freed=2048, removed=("app", "lib")))
 
     assert text.title == "Removed"
-    assert text.description == "2 items were removed. 2.0 kB was freed."
+    assert text.description == "2 items were removed (app, lib). 2.0\u00a0kB was freed."
 
 
 def test_a_single_item_is_not_pluralised():
     text = result_text(Outcome(OutcomeKind.DONE, space_freed=0, removed=("app",)))
 
-    assert text.description == "1 item was removed. No space was freed."
+    assert text.description == "1 item was removed (app). No space was freed."
 
 
 def test_a_changed_system_asks_for_a_fresh_preview():
@@ -100,7 +101,7 @@ def test_a_folder_that_could_not_be_trashed_is_named():
 def test_files_moved_to_the_trash_are_summarised_apart_from_leftover_data():
     text = result_text(Outcome(OutcomeKind.DONE, removed=("Krita",), files_trashed=("/home/u/Krita.AppImage",)))
 
-    assert text.description == ("1 item was removed. No space was freed. "
+    assert text.description == ("1 item was removed (Krita). No space was freed.\n"
                                 "Files and launchers: moved to Trash; empty Trash to free it.")
 
 

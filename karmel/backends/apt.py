@@ -180,6 +180,19 @@ class AptBackend(SourceBackend):
             cached_files=self._cached_files(),
         )
 
+    def cleanup_candidates(self) -> tuple[
+            tuple[InstalledItem, ...], tuple[InstalledItem, ...], tuple[CleanupEntry, ...]]:
+        """What the APT Cleanup Steps would take right now, read fresh (the helper's re-simulation):
+        Unused Packages, packages in the rc state, and downloaded package files."""
+        rootdir = None if str(self._root) == "/" else str(self._root)
+        cache = apt.Cache(rootdir=rootdir, memonly=True)
+        initial = self._initial_packages()
+        unused = sorted((p for p in cache if p.is_installed and p.is_auto_removable), key=lambda p: p.name)
+        rc = sorted((p for p in cache if p._pkg.current_state == apt_pkg.CURSTATE_CONFIG_FILES),
+                    key=lambda p: p.name)
+        return (tuple(self._item(p, initial) for p in unused),
+                tuple(self._rc_item(p) for p in rc), self._cached_files())
+
     def _rc_item(self, pkg: apt.Package) -> InstalledItem:
         """A package dpkg removed but did not purge, sized by the configuration files it kept."""
         ver = pkg._pkg.version_list[0]

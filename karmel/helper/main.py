@@ -26,8 +26,10 @@ from karmel.core.model import RemovalMode
 from karmel.core.protected import MachineFacts
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.channel import Channel
+from karmel.helper.cleanup import leftover_config_names, run_steps
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import ACTIONS, Exit, Plan, PlanRejected, parse_plan
+from karmel.helper.snap_removal import remove_snap
 from karmel.helper.user_files import UnsafePath, check_leftover_path, trash_paths
 from karmel.history import HistoryUser, HistoryWriter, history_path
 from karmel.machine_facts import read_machine_facts
@@ -119,6 +121,8 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
     user = pwd.getpwuid(mode.uid)
     home = Path(environ[TEST_HOME_VAR]) if mode.test_root and TEST_HOME_VAR in environ else Path(user.pw_dir)
     side = UserSide(mode.uid, user.pw_name, home)
+    if plan.source == "snap":
+        return remove_snap(plan, channel, history, mode.test_root, environ, side)
     if plan.source != "apt":  # an AppImage or Manual Install: files, not packages
         from karmel.helper.file_items import TEST_TOOLS_VAR, remove_files
         tools = Path(environ[TEST_TOOLS_VAR]) if mode.test_root and TEST_TOOLS_VAR in environ else Path("/usr/bin")
@@ -182,6 +186,7 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
     channel.emit("phase", phase="changing", cancellable=False)
     expected = {i.name for i in removing}
     free_before = shutil.disk_usage(system.root).free
+    rc_before = leftover_config_names(backend) if "leftover_config" in plan.steps else frozenset()
     started = False
     history.begin()  # from here on, a record on disk says the system may be changing
     try:
@@ -217,11 +222,20 @@ def _remove(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWri
         history.finish("failed", f"{reason} {state}", freed)
         return _finish(channel, Exit.FAILED, "failed", reason, state=state)
     _step(channel, history, "remove", "done", freed)
+    # The ticked Cleanup Steps, then the ticked Leftover User Data: the Removal is done whatever they do.
+    steps = []
+    if plan.steps:
+        channel.emit("phase", phase="cleaning", cancellable=False)
+        steps = run_steps(
+            plan.steps, system, backend, _machine(system), rc_before,
+            lambda r: _step(channel, history, r.name, r.outcome, r.space_freed, r.reason, r.cleaned),
+            lambda done, total: channel.emit("progress", done=done, total=total))
     trashed, failed = _trash_user_data(user_data, user, channel, history)
-    history.finish("done", space_freed=freed)
+    total = max(freed + sum(r.space_freed for r in steps), 0)
+    history.finish("done", space_freed=total)
     return _finish(channel, Exit.OK, "done", "Removed.", removed=sorted(expected),
-                   marked_explicit=kept, space_freed=freed, trashed=trashed,
-                   user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
+                   marked_explicit=kept, space_freed=total, steps=[r.to_dict() for r in steps],
+                   trashed=trashed, user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
 
 
 def _trash_user_data(paths: list[Path], user: UserSide, channel: Channel,
@@ -244,10 +258,11 @@ def _trash_user_data(paths: list[Path], user: UserSide, channel: Channel,
 
 
 def _step(channel: Channel, history: HistoryWriter, name: str, outcome: str = "done",
-          space_freed: int = 0, home_folder: str = "") -> None:
+          space_freed: int = 0, reason: str = "", cleaned=(), home_folder: str = "") -> None:
     """Record a finished step on disk, then tell the window."""
-    history.step(name, outcome, space_freed, home_folder)
-    channel.emit("step", name=name, outcome=outcome, space_freed=space_freed, home_folder=home_folder)
+    history.step(name, outcome, space_freed, home_folder, reason=reason)
+    channel.emit("step", name=name, outcome=outcome, space_freed=space_freed, reason=reason,
+                 cleaned=list(cleaned), home_folder=home_folder)
 
 
 def _cancelled(channel: Channel, history: HistoryWriter) -> Exit:

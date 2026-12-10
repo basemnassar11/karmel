@@ -194,7 +194,8 @@ def remove_files(plan: Plan, channel: Channel, history: HistoryWriter, user, roo
             reason = _delete(path)
             space = max(shutil.disk_usage(path.parent).free - before, 0) if not reason else 0
         freed += space
-        _step(channel, history, step, "failed" if reason else "done", space, str(path) if in_home else "")
+        _step(channel, history, step, "failed" if reason else "done", space, reason=reason,
+              home_folder=str(path) if in_home else "")
         channel.emit("progress", done=done, total=len(targets))
         if not reason:
             gone.append(path)
@@ -276,5 +277,5 @@ def _refresh_everywhere(gone, home, planner, tools, user, channel, history) -> s
     if not ran:
         return None
     problems = [r for r in ran if r]
-    _step(channel, history, "refresh_caches", "failed" if problems else "done")
+    _step(channel, history, "refresh_caches", "failed" if problems else "done", reason="; ".join(problems))
     return "; ".join(problems)
