@@ -1,0 +1,9 @@
+# Files marked here are skipped by .githooks/pre-commit (token limit).
+# Mark codegen output with linguist-generated when you add it.
+*.lock          linguist-generated
+*-lock.json     linguist-generated
+*-lock.yaml     linguist-generated
+go.sum          linguist-generated
+
+# Skills installed from upstream (see skills-lock.json), not authored here.
+.agents/skills/** linguist-vendored
