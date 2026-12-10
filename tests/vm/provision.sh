@@ -16,6 +16,7 @@ systemctl restart polkit
 # make_plan.py runs as karmel-test, which cannot read /root.
 install -d -m 0755 /srv/karmel-vm
 install -m 0644 "$SRC/tests/vm/make_plan.py" /srv/karmel-vm/make_plan.py
+install -m 0644 "$SRC/tests/vm/make_snap_plan.py" /srv/karmel-vm/make_snap_plan.py
 
 "$SRC/scripts/dev-install-helper.sh"
 echo "provisioned: $(lsb_release -ds)"

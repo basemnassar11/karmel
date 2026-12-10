@@ -13,7 +13,9 @@ import re
 from dataclasses import dataclass
 
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import Preview, RemovalMode, Source
+from collections.abc import Collection
+
+from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
 
 # One polkit action per Operation kind; the plan must name the one polkit authorised.
 ACTIONS = ("remove", "cleanup", "reinstall", "repair")
@@ -21,6 +23,7 @@ IMPLEMENTED = ("remove",)
 PLAN_VERSION = 1
 MAX_PLAN_BYTES = 128 * 1024
 MAX_KEPT = 500
+MAX_OLD_REVISIONS = 1000
 
 
 class Exit(enum.IntEnum):
@@ -40,7 +43,11 @@ class Exit(enum.IntEnum):
 # metacharacter, space, slash or leading dash can pass, whatever uses the name later.
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]{1,127}(:[a-z0-9\-]{1,32})?")
 FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
-_KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint"}
+# Snap names (lower-case words joined by single hyphens) and revisions ("9313", or "x1" for a local snap).
+SNAP_NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+SNAP_REVISION_RE = re.compile(r"x?[0-9]{1,12}")
+SOURCES = ("apt", "snap")
+_KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -56,26 +63,35 @@ class Plan:
     items: tuple[str, ...]
     mark_explicit: tuple[str, ...]
     fingerprint: str
+    # Snap only: the (snap, revision) pairs of the ticked "old versions of other snaps" step.
+    old_revisions: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict:
         return {
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),
             "mark_explicit": list(self.mark_explicit), "fingerprint": self.fingerprint,
+            "old_revisions": [list(r) for r in self.old_revisions],
         }
 
     def to_line(self) -> bytes:
         return json.dumps(self.to_dict()).encode() + b"\n"
 
 
-def plan_from_preview(preview: Preview) -> Plan:
-    """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint."""
-    if preview.item.source is not Source.APT:
-        raise ValueError("only APT Removals reach the helper in this version")
+def plan_from_preview(preview: Preview, unticked_steps: Collection[CleanupKind] = ()) -> Plan:
+    """The plan for a confirmed Preview: the item, the unticked dependencies, the ticked
+    Cleanup Steps' entries (so far a snap's old revisions), the fingerprint."""
+    source = preview.item.source
+    if source not in (Source.APT, Source.SNAP):
+        raise ValueError("only APT and Snap Removals reach the helper in this version")
+    old = tuple(
+        (e.name, e.revision) for step in preview.cleanup_steps
+        if step.kind is CleanupKind.OLD_SNAP_REVISIONS and step.ticked and step.kind not in unticked_steps
+        for e in step.entries)
     return Plan(
-        action="remove", source="apt", mode=preview.mode, items=(preview.item.name,),
+        action="remove", source=source.name.lower(), mode=preview.mode, items=(preview.item.name,),
         mark_explicit=preview.mark_explicit,
-        fingerprint=fingerprint(preview.item, preview.mode, preview),
+        fingerprint=fingerprint(preview.item, preview.mode, preview), old_revisions=old,
     )
 
 
@@ -94,28 +110,50 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected("The plan does not match the action that was approved.")
     if action not in IMPLEMENTED:
         raise PlanRejected(f"The action {action!r} is not available in this version.")
-    if data["source"] != "apt":
-        raise PlanRejected("Only APT packages can be removed in this version.")
+    source = data["source"]
+    if source not in SOURCES:
+        raise PlanRejected("Only APT packages and snaps can be removed in this version.")
     mode = _MODES.get(data["mode"]) if isinstance(data["mode"], str) else None
     if mode is None:
         raise PlanRejected("The removal mode is not one of the known modes.")
-    items = _names(data["items"], "items")
+    snap = source == "snap"
+    items = _names(data["items"], "items", snap=snap)
     if len(items) != 1:
         raise PlanRejected("A removal names exactly one item.")
     kept = _names(data["mark_explicit"], "mark_explicit", limit=MAX_KEPT)
+    if snap and kept:
+        raise PlanRejected("A snap removal has no packages to keep.")
+    old_revisions = _old_revisions(data["old_revisions"])
+    if old_revisions and not snap:
+        raise PlanRejected("Only a snap removal can name old revisions.")
     if items[0] in kept:
         raise PlanRejected("The item being removed cannot also be kept.")
     digest = data["fingerprint"]
     if not isinstance(digest, str) or not FINGERPRINT_RE.fullmatch(digest):
         raise PlanRejected("The plan's fingerprint is malformed.")
-    return Plan(action, "apt", mode, items, kept, digest)
+    return Plan(action, source, mode, items, kept, digest, old_revisions)
 
 
-def _names(value, field: str, limit: int = 1) -> tuple[str, ...]:
+def _old_revisions(value) -> tuple[tuple[str, str], ...]:
+    if not isinstance(value, list) or len(value) > MAX_OLD_REVISIONS:
+        raise PlanRejected("The plan's old_revisions must be a list of snap revisions.")
+    pairs = []
+    for pair in value:
+        if not (isinstance(pair, list) and len(pair) == 2
+                and all(isinstance(s, str) for s in pair)
+                and SNAP_NAME_RE.fullmatch(pair[0]) and SNAP_REVISION_RE.fullmatch(pair[1])):
+            raise PlanRejected("The plan's old_revisions contains something that is not a snap revision.")
+        pairs.append((pair[0], pair[1]))
+    if len(set(pairs)) != len(pairs):
+        raise PlanRejected("The plan's old_revisions repeats a revision.")
+    return tuple(pairs)
+
+
+def _names(value, field: str, limit: int = 1, snap: bool = False) -> tuple[str, ...]:
     if not isinstance(value, list) or len(value) > limit:
         raise PlanRejected(f"The plan's {field} must be a short list of package names.")
     for name in value:
-        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        if not isinstance(name, str) or not (SNAP_NAME_RE if snap else NAME_RE).fullmatch(name):
             raise PlanRejected(f"The plan's {field} contains something that is not a package name.")
     if len(set(value)) != len(value):
         raise PlanRejected(f"The plan's {field} repeats a package name.")

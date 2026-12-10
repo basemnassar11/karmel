@@ -212,7 +212,7 @@ class PreviewDialog(Adw.Dialog):
     def _add_cleanup_group(self, preview: Preview) -> None:
         """Cleanup Steps: each ticked by default and expandable to the items it would remove.
 
-        Ticking changes nothing yet: running the steps arrives in a later version.
+        Only a snap's old-revisions step runs so far; running the other steps arrives in a later version.
         """
         if not preview.cleanup_steps:
             return
@@ -278,7 +278,8 @@ class PreviewDialog(Adw.Dialog):
         self._op_progress.set_fraction(0)
         self._stack.set_visible_child_name("operating")
         self._operation = OperationWorker(
-            self._launcher, plan_from_preview(preview),
+            self._launcher,
+            plan_from_preview(preview, {k for k, ticked in self._step_ticks.items() if not ticked}),
             on_event=self._on_operation_event, on_done=self._on_operation_done)
         self._operation.start()
 

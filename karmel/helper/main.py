@@ -27,6 +27,7 @@ from karmel.core.protected import MachineFacts
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.channel import Channel
 from karmel.helper.protocol import ACTIONS, Exit, Plan, PlanRejected, parse_plan
+from karmel.helper.snap_removal import remove_snap
 from karmel.history import HistoryUser, HistoryWriter, history_path
 from karmel.machine_facts import read_machine_facts
 
@@ -100,6 +101,8 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
                           APT_LISTCHANGES_FRONTEND="none", LC_ALL="C.UTF-8")
     history = HistoryWriter(history_path(mode.test_root), plan.action,
                             HistoryUser(mode.uid, pwd.getpwuid(mode.uid).pw_name), plan.items)
+    if plan.source == "snap":
+        return remove_snap(plan, channel, history, mode.test_root, environ)
     return _remove(plan, system, channel, history)
 
 
