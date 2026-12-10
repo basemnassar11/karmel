@@ -126,6 +126,10 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
     if plan.source == "flatpak":
         from karmel.helper.flatpak_remove import remove_flatpak  # here, not at the top: it uses this module's helpers
         return remove_flatpak(plan, channel, history, side, mode.test_root, environ)
+    if plan.source != "apt":  # an AppImage or Manual Install: files, not packages
+        from karmel.helper.file_items import TEST_TOOLS_VAR, remove_files
+        tools = Path(environ[TEST_TOOLS_VAR]) if mode.test_root and TEST_TOOLS_VAR in environ else Path("/usr/bin")
+        return remove_files(plan, channel, history, side, mode.test_root or Path("/"), tools)
     return _remove(plan, system, channel, history, side)
 
 

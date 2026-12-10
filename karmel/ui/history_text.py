@@ -35,6 +35,8 @@ def _step_name(name: str) -> str:
         "keep": _("Keep unticked dependencies"), "remove": _("Remove"),
         "configure": _("Finish interrupted changes"), "fix-broken": _("Fix broken dependencies"),
         "user_data": _("Move Leftover User Data to the Trash"),
+        "launchers_and_icons": _("Remove launcher, autostart entry and icons"),
+        "refresh_caches": _("Refresh the desktop and icon caches"),
     }.get(name) or step_name(name)
 
 

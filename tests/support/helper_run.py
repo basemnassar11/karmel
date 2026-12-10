@@ -107,3 +107,10 @@ def valid_plan(root, name="app") -> dict:
     return preview_plan(root, name).to_dict()
 
 
+
+
+def file_preview_plan(backend, name, mode=RemovalMode.REMOVE, user_data=(), ticked_steps=None, home=None) -> Plan:
+    """The plan the window would send for an AppImage or Manual Install Removal."""
+    item = next(i for i in backend.list_items() if i.name == name)
+    preview = plan_removal(backend, item, mode, machine=MachineFacts(), inventory=[item], home=home)
+    return plan_from_preview(preview, user_data, ticked_steps)

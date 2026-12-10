@@ -45,7 +45,7 @@ def confirm_text(preview: Preview) -> ConfirmText:
     n = preview.total_count
     # ponytail: two strings instead of ngettext; add ngettext when translations start.
     label = _("Remove 1 item") if n == 1 else _("Remove {n} items").format(n=n)
-    if preview.item.source not in (Source.APT, Source.SNAP):
+    if preview.item.source not in (Source.APT, Source.SNAP, Source.APPIMAGE, Source.MANUAL):
         return ConfirmText(label, sensitive=False, reason=_("Removal arrives in a later version"))
     return ConfirmText(label, sensitive=True, reason=_("An administrator will be asked to approve this"))
 
@@ -76,6 +76,22 @@ def file_lines(preview: Preview) -> list[str]:
 
 def space_text(preview: Preview) -> str:
     return _("About {size} will be freed").format(size=GLib.format_size(preview.space_freed))
+
+
+def trash_text(preview: Preview) -> str:
+    """What goes to the Trash instead of being deleted: it frees no space until it is emptied."""
+    if not preview.trashed_size:
+        return ""
+    return _("{size} will be moved to the Trash; empty Trash to free it.").format(
+        size=GLib.format_size(preview.trashed_size))
+
+
+def space_summary(preview: Preview) -> str:
+    """The estimate of space freed (deleted files only), then what goes to the Trash apart."""
+    trash = trash_text(preview)
+    if trash and not preview.space_freed:
+        return trash
+    return f"{space_text(preview)}. {trash}" if trash else space_text(preview)
 
 
 def leftover_text(entry: LeftoverEntry) -> tuple[str, str]:

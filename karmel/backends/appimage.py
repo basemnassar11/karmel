@@ -61,7 +61,7 @@ class AppImageBackend(SourceBackend):
                 st = entry.stat(follow_symlinks=False)
                 items.append(
                     InstalledItem(
-                        name=_name(path),
+                        name=item_name(path),
                         version="",
                         source=Source.APPIMAGE,
                         installed_size=st.st_size,
@@ -94,5 +94,5 @@ def _regular_files(folder: Path) -> list[os.DirEntry]:
         return []
 
 
-def _name(path: Path) -> str:
+def item_name(path: Path) -> str:
     return path.name[: -len(".AppImage")] if path.name.lower().endswith(".appimage") else path.name
