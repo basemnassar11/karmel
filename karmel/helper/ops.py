@@ -70,7 +70,9 @@ def cancelled(channel: Channel, history: HistoryWriter) -> Exit:
 
 
 def machine_facts(run: Run) -> MachineFacts:
-    return read_machine_facts(run.root, environ={})
+    """What the Protected Item rules need. The desktop session is the window's (as root the helper
+    has none), so it can only add protections."""
+    return read_machine_facts(run.root, environ={"XDG_CURRENT_DESKTOP": run.plan.session})
 
 
 def run_left_behind(run: Run, footprint: Footprint) -> StepResult:

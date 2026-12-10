@@ -7,6 +7,7 @@ trusts nothing here until parse_plan has accepted it: stdin is attacker-controll
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import json
 from collections.abc import Collection, Iterable
@@ -22,7 +23,7 @@ from karmel.helper.plan import PLAN_VERSION, Plan  # noqa: F401  (re-exported)
 from karmel.helper.plan_fields import (  # noqa: F401  (re-exported: the window and the tests import them from here)
     APT_STEPS, FILE_STEPS, FLATPAK_STEPS, LEFT_BEHIND_KINDS, LEFT_BEHIND_STEP, MAX_CLEANUP_FILES, MAX_KEPT,
     MAX_LEFT_BEHIND, MAX_OLD_REVISIONS, MAX_USER_DATA, NAME_RE, REF_RE, SNAP_NAME_RE, SNAP_REVISION_RE, SNAP_STEPS,
-    STEPS, PlanRejected, _fingerprint, _left_behind, _names, _old_revisions, _paths, _refs, _steps, _user_data)
+    STEPS, PlanRejected, _fingerprint, _left_behind, _names, _old_revisions, _paths, _refs, _session, _steps, _user_data)
 
 if TYPE_CHECKING:
     from karmel.core.system_cleanup import CleanupPreview
@@ -51,7 +52,7 @@ SOURCES = ("apt", "snap", "flatpak", *FILE_SOURCES)
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
 # user_data, cleanup_files and left_behind absent mean none; per_user is for Flatpak only;
 # history and restore_snapshot are a Reinstall's.
-_OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot"}
+_OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot", "session"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -148,6 +149,11 @@ def parse_plan(raw: bytes, argv_action: str) -> Plan:
         raise PlanRejected("The plan is not valid JSON.") from None
     if not isinstance(data, dict) or not _KEYS <= set(data) <= _KEYS | _OPTIONAL_KEYS:
         raise PlanRejected("The plan does not have exactly the expected fields.")
+    session = _session(data.get("session", ""))
+    return dataclasses.replace(_plan_from(data, argv_action), session=session)
+
+
+def _plan_from(data: dict, argv_action: str) -> Plan:
     if type(data["version"]) is not int or data["version"] != PLAN_VERSION:
         raise PlanRejected("The plan is for a different version of Karmel.")
     action = data["action"]

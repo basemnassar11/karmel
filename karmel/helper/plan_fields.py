@@ -45,6 +45,16 @@ class PlanRejected(Exception):
     """The plan is not acceptable; the message is plain language for the user."""
 
 
+SESSION_RE = re.compile(r"[A-Za-z0-9_.\-]+(:[A-Za-z0-9_.\-]+)*")
+
+
+def _session(value) -> str:
+    """The desktop session names the window runs in, e.g. "ubuntu:GNOME": plain words only."""
+    if not isinstance(value, str) or len(value) > 100 or (value and not SESSION_RE.fullmatch(value)):
+        raise PlanRejected("The plan's desktop session is not a plain list of desktop names.")
+    return value
+
+
 def _paths(value, field: str, limit: int) -> tuple[str, ...]:
     """Absolute, already tidy paths (no "..", "//", "." or trailing slash), so no spelling variant gets through."""
     if not isinstance(value, list) or len(value) > limit:

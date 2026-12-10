@@ -8,8 +8,10 @@ uses those codes (see helper/protocol.py), so both mean nothing ran.
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import json
+import os
 import subprocess
 import tempfile
 import threading
@@ -92,6 +94,7 @@ class Launcher:
 
         on_event gets each JSON-line event (phase, progress) on this thread.
         """
+        plan = dataclasses.replace(plan, session=plan.session or os.environ.get("XDG_CURRENT_DESKTOP", ""))  # for the Protected Items
         argv = [self._pkexec, "--disable-internal-agent", *self._helper, plan.action]
         with tempfile.TemporaryFile() as errors:
             try:

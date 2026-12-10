@@ -18,12 +18,11 @@ from karmel.core.fingerprint import fingerprint
 from karmel.core.model import CleanupKind, RemovalMode
 from karmel.helper.channel import Channel
 from karmel.helper.left_behind_cleanup import snap_footprint
-from karmel.helper.ops import TRASH_NOTE, Run, cancelled, finish, run_left_behind, step, trash_user_data
+from karmel.helper.ops import TRASH_NOTE, Run, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import LEFT_BEHIND_STEP, SNAP_STEPS, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.snapd_client import SnapdClient, SnapdError
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryWriter
-from karmel.machine_facts import read_machine_facts
 
 TEST_SNAPD_VAR = "KARMEL_HELPER_TEST_SNAPD"  # test mode only: the fake snapd's socket
 CHANGE_CONFLICT = "snap-change-conflict"  # snapd is busy with another change
@@ -67,7 +66,7 @@ def remove_snap(run: Run) -> Exit:
         raise PlanRejected(str(error)) from None
     if any(p == user.home / "snap" / name for p in user_data):  # ADR 0003: snapd handles it
         raise PlanRejected(f"~/snap/{name} is removed by snapd, not by Karmel.")
-    if hits := protected.check((item,), read_machine_facts(root, environ={})):
+    if hits := protected.check((item,), machine_facts(run)):
         raise PlanRejected(f"This would remove something the computer needs: {hits[0].item.name}.")
     if sim.used_by:
         raise PlanRejected(

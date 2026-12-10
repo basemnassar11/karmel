@@ -30,6 +30,9 @@ class Plan:
     # The Left-behind Entries the Preview showed, as (kind name, path, detail). The helper scans
     # again after the Removal and only acts on what is still dangling (and on new ones).
     left_behind: tuple[tuple[str, str, str], ...] = ()
+    # The window's XDG_CURRENT_DESKTOP. The helper has no desktop session of its own, so it uses this
+    # only to ADD Protected Items (the running desktop's packages); an empty one adds nothing.
+    session: str = ""
 
     def to_dict(self) -> dict:
         extra = {"user_data": list(self.user_data)} if self.user_data else {}
@@ -39,6 +42,8 @@ class Plan:
             extra["left_behind"] = [list(e) for e in self.left_behind]
         if self.source == "flatpak":
             extra["per_user"] = self.per_user
+        if self.session:
+            extra["session"] = self.session
         if self.cleanup_files:
             extra["cleanup_files"] = list(self.cleanup_files)
         return {

@@ -18,10 +18,9 @@ from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_install
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.helper.left_behind_cleanup import flatpak_footprint
-from karmel.helper.ops import CHANGED, TRASH_NOTE, Run, UserSide, cancelled, finish, run_left_behind, step, trash_user_data
+from karmel.helper.ops import CHANGED, TRASH_NOTE, Run, UserSide, cancelled, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import FLATPAK_STEPS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.user_files import UnsafePath, check_leftover_path
-from karmel.machine_facts import read_machine_facts
 
 TEST_FLATPAK_VAR = "KARMEL_HELPER_TEST_FLATPAK"  # test mode only: a fake libflatpak's state file
 UNUSED_STEP = FLATPAK_STEPS[0]  # "unused_runtimes"
@@ -39,7 +38,7 @@ def remove_flatpak(run: Run) -> Exit:
     except UnsafePath as error:
         raise PlanRejected(str(error)) from None
     installations, transactions = _libflatpak(plan.per_user, test_root, environ)
-    machine = read_machine_facts(test_root or "/", environ={})
+    machine = machine_facts(run)
     measured = user.home if plan.per_user else (test_root or SYSTEM_INSTALLATION)
 
     def attempt(remove: bool) -> dict:
