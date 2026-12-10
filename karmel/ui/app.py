@@ -10,8 +10,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib  # noqa: E402
 
+from karmel.backends.appimage import AppImageBackend  # noqa: E402
 from karmel.backends.apt import AptBackend  # noqa: E402
+from karmel.backends.manual import ManualInstallBackend  # noqa: E402
 from karmel.i18n import _  # noqa: E402
+from karmel.preferences import Preferences  # noqa: E402
 from karmel.ui.window import MainWindow  # noqa: E402
 
 APP_ID = "io.github.basemnassar11.Karmel"
@@ -24,7 +27,13 @@ class KarmelApp(Adw.Application):
         GLib.set_application_name(_("Karmel"))
 
     def do_activate(self):
-        window = MainWindow(application=self, backends=[AptBackend()])
+        prefs = Preferences()
+        backends = [
+            AptBackend(),
+            AppImageBackend(extra_folders=lambda: prefs.appimage_folders),
+            ManualInstallBackend(),
+        ]
+        window = MainWindow(application=self, backends=backends)
         if self._smoke_test:
             # Startup smoke test: report once the window is on screen, then quit.
             window.connect("map", self._smoke_quit)

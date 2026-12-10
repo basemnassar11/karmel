@@ -9,6 +9,7 @@ import apt
 import apt_pkg
 
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
+from karmel.backends.desktop_entry import is_visible_launcher
 from karmel.core.model import InstalledItem, Source
 
 
@@ -78,7 +79,7 @@ class AptBackend(SourceBackend):
             return False
         for line in listing.read_text(errors="replace").splitlines():
             if line.startswith("/usr/share/applications/") and line.endswith(".desktop"):
-                if _is_visible_launcher(self._root / line.lstrip("/")):
+                if is_visible_launcher(self._root / line.lstrip("/")):
                     return True
         return False
 
@@ -87,19 +88,3 @@ class AptBackend(SourceBackend):
 
     def execute(self, item: InstalledItem):
         raise NotImplementedError("APT execution arrives with the Removal ticket")
-
-
-def _is_visible_launcher(desktop_file: Path) -> bool:
-    """A launcher is visible unless its [Desktop Entry] sets NoDisplay or Hidden."""
-    try:
-        text = desktop_file.read_text(errors="replace")
-    except OSError:
-        return False
-    in_entry = False
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("["):
-            in_entry = line == "[Desktop Entry]"
-        elif in_entry and line.replace(" ", "").lower() in ("nodisplay=true", "hidden=true"):
-            return False
-    return True
