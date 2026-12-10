@@ -347,6 +347,11 @@ class Preview:
         return tuple(sorted(i.name for i in self.kept_dependencies))
 
     @property
+    def trashed_size(self) -> int:
+        """Bytes that go to the Trash: not in space_freed, since the Trash still holds them."""
+        return sum(f.size for f in (*self.files, *self.cleanup_files) if f.to_trash)
+
+    @property
     def total_count(self) -> int:
         """Everything the confirm button names: the item, its orphans and its dependents."""
         return 1 + len(self.orphaned_dependencies) + len(self.dependent_items)

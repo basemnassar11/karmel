@@ -19,11 +19,24 @@ from karmel.core.model import (
 VERIFIED_KEY = "flathub::verification::verified"
 
 
-def load_installations() -> list:
-    """The existing system and user installations; [] without libflatpak.
+class FlatpakFailed(Exception):
+    """libflatpak could not finish an uninstall; `removed` are the refs that did go."""
+
+    def __init__(self, message: str, removed: list[str]):
+        super().__init__(message)
+        self.removed = removed
+
+
+class PreviewChanged(Exception):
+    """libflatpak planned to remove something the Preview did not show; nothing was removed."""
+
+
+def load_installations(system: bool = True, user: bool = True) -> list:
+    """The existing system and/or user installations; [] without libflatpak.
 
     ponytail: needs gir1.2-flatpak-1.0. Without it (or with no installation
-    directory on disk) the Source is simply unavailable.
+    directory on disk) the Source is simply unavailable. The root helper asks for
+    `system` only: it never looks at (or creates) a user installation as root.
     """
     try:
         import gi
@@ -34,8 +47,10 @@ def load_installations() -> list:
         return []
     found = []
     try:
-        found += Flatpak.get_system_installations()
-        found.append(Flatpak.Installation.new_user())
+        if system:
+            found += Flatpak.get_system_installations()
+        if user:
+            found.append(Flatpak.Installation.new_user())
     except GLib.Error:
         pass
     return [i for i in found if os.path.isdir(i.get_path().get_path() or "")]
@@ -44,9 +59,13 @@ def load_installations() -> list:
 class FlatpakBackend(SourceBackend):
     source = Source.FLATPAK
 
-    def __init__(self, installations: Callable[[], list] = load_installations):
-        # Tests pass fakes shaped like Flatpak.Installation.
+    def __init__(self, installations: Callable[[], list] = load_installations,
+                 transactions: Callable[[object], object] | None = None, read_catalogs: bool = True):
+        # Tests pass fakes shaped like Flatpak.Installation and Flatpak.Transaction.
         self._installations = installations
+        self._transactions = transactions or _new_transaction
+        # The helper needs no Flathub verified flags (they feed Trust only), so it skips the catalogs.
+        self._read_catalogs = read_catalogs
 
     def is_available(self) -> bool:
         return bool(self._installations())
@@ -58,7 +77,7 @@ class FlatpakBackend(SourceBackend):
     ) -> list[InstalledItem]:
         work = [(inst, ref) for inst in self._installations()
                 for ref in inst.list_installed_refs()]
-        catalogs: dict[tuple, dict[str, bool]] = {}
+        catalogs = self._catalogs()
         items = []
         for done, (inst, ref) in enumerate(work):
             if cancelled and cancelled():
@@ -79,7 +98,7 @@ class FlatpakBackend(SourceBackend):
         except GLib.Error:  # the remote was removed after install
             gpg_verify, url = None, None
         key = (inst.get_path().get_path(), origin, ref.get_arch())
-        if key not in catalogs:
+        if catalogs is not None and key not in catalogs:
             catalogs[key] = _read_catalog(*key)
         facts = FlatpakFacts(
             ref=ref.format_ref(),
@@ -90,7 +109,7 @@ class FlatpakBackend(SourceBackend):
             remote_gpg_verify=gpg_verify,
             permissions=perms,
             end_of_life=ref.get_eol() or ref.get_eol_rebase(),
-            flathub_verified=catalogs[key].get(ref.get_name()),
+            flathub_verified=None if catalogs is None else catalogs[key].get(ref.get_name()),
             from_bundle=gpg_verify is not None and not url,
         )
         return InstalledItem(
@@ -105,7 +124,7 @@ class FlatpakBackend(SourceBackend):
     def simulate(self, item, mode: RemovalMode, keep=frozenset(), progress=None, cancelled=None):
         """Flatpak removal is a plain uninstall: the mode and `keep` change nothing here."""
         inst, ref = self._find(item)
-        catalogs: dict[tuple, dict[str, bool]] = {}
+        catalogs = self._catalogs()
         users = [self._item(inst, r, catalogs) for r in _apps_using(inst, ref)]
         return Simulation(
             space_freed=item.installed_size, in_use_by=tuple(users),
@@ -117,18 +136,79 @@ class FlatpakBackend(SourceBackend):
         return tuple(self._item(inst, r, catalogs)
                      for r in inst.list_unused_refs_with_options(None, None, options))
 
+    def _catalogs(self) -> dict | None:
+        return {} if self._read_catalogs else None
+
     def _find(self, item: InstalledItem):
         """The installation and ref behind a Flatpak item."""
-        facts = item.flatpak
-        for inst in self._installations():
-            if inst.get_is_user() == facts.per_user:
-                for ref in inst.list_installed_refs():
-                    if ref.format_ref() == facts.ref:
-                        return inst, ref
-        raise LookupError(f"{facts.ref} is not installed")
+        return self._locate(item.flatpak.ref, item.flatpak.per_user)
 
-    def execute(self, item: InstalledItem):
-        raise NotImplementedError("Flatpak execution arrives with the Removal ticket")
+    def _locate(self, wanted: str, per_user: bool):
+        # ponytail: the first installation of that kind that has the ref (system installations
+        # beyond the default one are not told apart).
+        for inst in self._installations():
+            if inst.get_is_user() == per_user:
+                for ref in inst.list_installed_refs():
+                    if ref.format_ref() == wanted:
+                        return inst, ref
+        raise LookupError(f"{wanted} is not installed")
+
+    def item_for(self, ref: str, per_user: bool) -> InstalledItem:
+        """The Installed Item for a ref string, as a fresh read of the installation; LookupError if gone."""
+        inst, found = self._locate(ref, per_user)
+        return self._item(inst, found, self._catalogs())
+
+    def still_installed(self, refs: list[str], per_user: bool) -> set[str]:
+        """Which of these refs a fresh read finds installed in that kind of installation."""
+        have = {r.format_ref() for inst in self._installations() if inst.get_is_user() == per_user
+                for r in inst.list_installed_refs()}
+        return have & set(refs)
+
+    def unused_now(self, per_user: bool) -> set[str]:
+        """The refs libflatpak finds unused right now, in that kind of installation."""
+        return {r.format_ref() for inst in self._installations() if inst.get_is_user() == per_user
+                for r in inst.list_unused_refs()}
+
+    def execute(self, item: InstalledItem) -> list[str]:
+        """Uninstall the item's own ref. Its unused runtimes are a separate Cleanup Step (uninstall)."""
+        return self.uninstall([item.flatpak.ref], item.flatpak.per_user)
+
+    def uninstall(self, refs: list[str], per_user: bool) -> list[str]:
+        """Uninstall exactly these refs, in the installation of that kind that has the first, in
+        one libflatpak transaction. Returns the refs libflatpak reports removed.
+
+        The transaction is asked what it is about to remove before it removes anything; if that
+        is anything else (it would have to be more: dependencies, say), nothing is removed and
+        PreviewChanged is raised. FlatpakFailed when libflatpak stops with an error.
+        """
+        inst, _first = self._locate(refs[0], per_user)
+        transaction = self._transactions(inst)
+        transaction.set_no_interaction(True)
+        removed: list[str] = []
+        errors: list[str] = []
+        unexpected: list[str] = []
+
+        def ready(_t) -> bool:
+            planned = [(op.get_operation_type().value_nick, op.get_ref()) for op in transaction.get_operations()]
+            unexpected.extend(r for kind, r in planned if kind != "uninstall" or r not in refs)
+            return not unexpected
+
+        def failed(_t, op, error, _details) -> bool:
+            errors.append(error.message)
+            return False  # stop at the first failure
+
+        transaction.connect("ready", ready)
+        transaction.connect("operation-error", failed)
+        transaction.connect("operation-done", lambda _t, op, _commit, _result: removed.append(op.get_ref()))
+        for ref in refs:
+            transaction.add_uninstall(ref)
+        try:
+            transaction.run()
+        except GLib.Error as error:
+            if unexpected:
+                raise PreviewChanged(", ".join(unexpected)) from None
+            raise FlatpakFailed(errors[0] if errors else error.message, removed) from None
+        return removed
 
 
 def _needs(ref) -> set[str]:
@@ -148,18 +228,56 @@ def _needs(ref) -> set[str]:
     return found
 
 
-def _apps_using(inst, ref) -> list:
-    """Installed apps in the same installation that run on this runtime.
+def _related(inst, ref, cache: dict) -> set[str]:
+    """Installed refs libflatpak relates to `ref` (its extensions, read from deployed metadata)."""
+    key = ref.format_ref()
+    if key not in cache:
+        try:
+            cache[key] = {r.format_ref() for r in
+                          inst.list_installed_related_refs_sync(ref.get_origin(), key)}
+        except GLib.Error:  # the remote was removed after install
+            cache[key] = set()
+    return cache[key]
 
-    An extension counts as used by whatever uses the ref it extends.
-    ponytail: one level only; an extension of an extension is not followed.
+
+def _uses(inst, app, installed: dict, cache: dict) -> set[str]:
+    """Every installed ref an app uses: its runtime and sdk, and every extension libflatpak
+    relates to any of them or to the app, followed as far as it goes."""
+    used: set[str] = set()
+    todo = [app]
+    while todo:
+        ref = todo.pop()
+        if ref.format_ref() in used:
+            continue
+        used.add(ref.format_ref())
+        names = _related(inst, ref, cache) | (_needs(ref) if ref is app else set())
+        todo += [installed[n] for n in names if n in installed]
+    return used
+
+
+def _apps_using(inst, ref) -> list:
+    """Installed apps in the same installation that run on this runtime or extension.
+
+    Uses libflatpak's own related-ref lookup, so an extension counts even when the runtime
+    it says it extends is not installed (GL extensions of a GNOME app). An extension also
+    counts as used by whatever uses the ref it extends, in case the lookup could not run.
     """
     if ref.get_kind().value_nick == "app":
         return []
+    installed = {r.format_ref(): r for r in inst.list_installed_refs()}
     wanted = {ref.format_ref()} | _needs(ref)
-    return [r for r in inst.list_installed_refs()
-            if r.get_kind().value_nick == "app"
-            and (r.format_ref() in wanted or wanted & _needs(r))]
+    cache: dict = {}
+    return [r for r in installed.values()
+            if r.get_kind().value_nick == "app" and wanted & _uses(inst, r, installed, cache)]
+
+
+def _new_transaction(inst):
+    import gi
+
+    gi.require_version("Flatpak", "1.0")
+    from gi.repository import Flatpak
+
+    return Flatpak.Transaction.new_for_installation(inst)
 
 
 def _read_metadata(ref) -> tuple[FlatpakPermissions, bool]:

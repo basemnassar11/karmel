@@ -1,8 +1,10 @@
-"""Seam 2: the Left-behind Entries step also runs after a snap Removal (any Source).
+"""Seam 2: the Left-behind Entries step runs after a Removal from any Source (snap, Flatpak, AppImage).
 
 The fake snapd does not delete the snap's files, so what a snap Removal newly leaves dangling
 is tested on the selection rule itself (points_into over a snap's Footprint).
 """
+
+import dataclasses
 
 import pytest
 
@@ -62,3 +64,41 @@ def test_a_link_to_a_merged_usr_spelling_of_the_removed_packages_unit_points_int
 
     assert points_into(entry, fs.root, apt_footprint(fs.root, "pkg0", ()))
     assert not points_into(entry, fs.root, apt_footprint(fs.root, "other", ()))
+
+
+# -- the other Sources: the same step runs after a Flatpak, AppImage or Manual Install Removal ---
+
+def with_left_behind_step(plan):
+    return dataclasses.replace(plan, steps=(*plan.steps, "left_behind"))
+
+
+def test_the_step_runs_after_a_flatpak_removal(tmp_path, apt_root, user_home):
+    from tests.helper.test_helper_flatpak import Machine, app
+
+    machine = Machine(tmp_path, apt_root, system=[app("a.Sys")])
+    mimeapps = user_home / ".config/mimeapps.list"
+    mimeapps.parent.mkdir(parents=True)
+    mimeapps.write_text("[Default Applications]\nx/y=a.Sys.desktop;\n")
+
+    result = machine.run(with_left_behind_step(machine.plan("a.Sys")), home=user_home)
+
+    assert result.code == Exit.OK and mimeapps.read_text() == "[Default Applications]\n"
+    (step,) = [s for s in result.result["steps"] if s["name"] == "left_behind"]
+    assert step["cleaned"] == [f"{mimeapps} (x/y: a.Sys.desktop) (left dangling by this Removal)"]
+
+
+def test_the_step_runs_after_an_appimage_removal(fs, user_home):
+    from tests.helper.test_helper_files import appimages, plan_for, run
+
+    fs.home = user_home
+    fs.appimage("~/Applications/Krita.AppImage")
+    fs.launcher("~/.local/share/applications/krita.desktop", exec_=str(user_home / "Applications/Krita.AppImage"))
+    mimeapps = user_home / ".config/mimeapps.list"
+    mimeapps.parent.mkdir(parents=True)
+    mimeapps.write_text("[Default Applications]\nx/y=krita.desktop;\n")  # fine until the launcher goes
+    plan = with_left_behind_step(plan_for(fs, appimages(fs), "Krita"))
+
+    result = run(fs, plan)
+
+    assert result.code == Exit.OK and mimeapps.read_text() == "[Default Applications]\n"
+    assert [s["name"] for s in result.result["steps"]] == ["left_behind"]

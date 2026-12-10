@@ -73,6 +73,18 @@ def snap_footprint(name: str, launcher_ids: Iterable[str]) -> Footprint:
                      frozenset(launcher_ids), (f"{name}_",))
 
 
+def flatpak_footprint(app_id: str, home: Path) -> Footprint:
+    """A Flatpak app's own files, in the system installation and in the user's."""
+    bins = (f"/var/lib/flatpak/exports/bin/{app_id}", f"{home}/.local/share/flatpak/exports/bin/{app_id}")
+    return Footprint(frozenset(bins), (f"/var/lib/flatpak/app/{app_id}/", f"{home}/.local/share/flatpak/app/{app_id}/"),
+                     frozenset({app_id}))
+
+
+def file_footprint(main: Path, launcher_ids: Iterable[str]) -> Footprint:
+    """An AppImage file or a Manual Install folder, and the launchers removed with it."""
+    return Footprint(frozenset({_canon(str(main))}), (f"{_canon(str(main))}/",), frozenset(launcher_ids))
+
+
 class Commands:
     """The two external tools the step uses (systemctl, update-desktop-database). In test mode
     they are logged under the fixture root and `systemctl disable` is faked, never run."""
