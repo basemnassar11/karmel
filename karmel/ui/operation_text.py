@@ -18,6 +18,7 @@ class ResultText:
     description: str
     replan: bool = False  # show a fresh Preview
     retry: bool = False  # offer to try the same Operation again
+    repair: bool = False  # offer to run Repair
 
 
 def phase_text(phase: str) -> str:
@@ -58,11 +59,13 @@ def result_text(outcome: Outcome) -> ResultText:
                 reason=outcome.message),
             retry=True)
     if kind is OutcomeKind.BROKEN:
-        return ResultText(_("The package system needs repair"), f"{outcome.message} {outcome.state}".strip())
+        return ResultText(_("The package system needs repair"),
+                          f"{outcome.message} {outcome.state}".strip(), repair=True)
     if kind is OutcomeKind.REFUSED:
         return ResultText(
             _("Karmel could not remove this"),
             _("{reason} Nothing changed.").format(reason=outcome.message))
     title = (_("The removal stopped part way") if kind is OutcomeKind.INTERRUPTED
              else _("The removal did not finish"))
-    return ResultText(title, f"{outcome.message} {outcome.state}".strip())
+    return ResultText(title, f"{outcome.message} {outcome.state}".strip(),
+                      repair=kind is OutcomeKind.INTERRUPTED)
