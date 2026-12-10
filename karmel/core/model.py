@@ -180,6 +180,14 @@ class RemovalMode(enum.Enum):
 
 
 @dataclass(frozen=True)
+class CleanupEntry:
+    """One thing a Cleanup Step would remove: a package name or a file name."""
+
+    name: str
+    size: int  # bytes
+
+
+@dataclass(frozen=True)
 class Simulation:
     """What a Source's own resolver says a Removal would do. Nothing was changed.
 
@@ -195,6 +203,10 @@ class Simulation:
     kept_dependencies: tuple[InstalledItem, ...] = ()
     dependent_items: tuple[InstalledItem, ...] = ()
     space_freed: int = 0  # bytes
+    # APT's Cleanup Step candidates, as they stand once this Removal has happened.
+    unused_packages: tuple[InstalledItem, ...] = ()  # autoremovable before this Operation
+    leftover_config: tuple[InstalledItem, ...] = ()  # in dpkg's "rc" state before this Operation
+    cached_files: tuple[CleanupEntry, ...] = ()  # downloaded package files
 
 
 @dataclass(frozen=True)
@@ -214,6 +226,40 @@ class LeftoverEntry:
     ticked: bool  # pre-ticked: only under "Remove completely"
 
 
+class CleanupKind(enum.Enum):
+    """The APT Cleanup Steps, in the order the Preview lists them."""
+
+    UNUSED_PACKAGES = "Unused Packages"
+    LEFTOVER_CONFIG = "Leftover configuration"
+    PACKAGE_CACHE = "Package cache"
+
+
+@dataclass(frozen=True)
+class CleanupStep:
+    """One Cleanup Step in the Preview, with its own checkbox.
+
+    protected_hits: Protected Items the step would take; any hit skips the step
+    (the rest of the Operation still runs).
+    """
+
+    kind: CleanupKind
+    entries: tuple[CleanupEntry, ...]
+    protected_hits: tuple[ProtectedHit, ...] = ()
+
+    @property
+    def skipped(self) -> bool:
+        return bool(self.protected_hits)
+
+    @property
+    def ticked(self) -> bool:
+        """Ticked by default, unless the step is skipped."""
+        return not self.skipped
+
+    @property
+    def size(self) -> int:
+        return sum(e.size for e in self.entries)
+
+
 @dataclass(frozen=True)
 class Preview:
     """The simulated result of a Removal, shown before anything changes.
@@ -231,6 +277,7 @@ class Preview:
     protected_hits: tuple[ProtectedHit, ...] = ()
     warnings: tuple[str, ...] = ()
     leftover_user_data: tuple[LeftoverEntry, ...] = ()
+    cleanup_steps: tuple[CleanupStep, ...] = ()
 
     @property
     def refused(self) -> bool:

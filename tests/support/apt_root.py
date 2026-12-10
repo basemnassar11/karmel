@@ -44,6 +44,7 @@ class _Package:
     depends: str
     description: str
     repos: tuple[Repo, ...] = ()
+    config_files_only: bool = False  # dpkg's "rc" state: removed, configuration kept
 
 
 @dataclass
@@ -59,6 +60,8 @@ class AptRoot:
     _payload: dict[str, dict[str, bytes]] = field(default_factory=dict)
     _conffiles: dict[str, list[str]] = field(default_factory=dict)
     _contents: dict[str, tuple[str, int]] = field(default_factory=dict)
+    _rc: list[_Package] = field(default_factory=list)
+    _cache: dict[str, int] = field(default_factory=dict)
 
     def add_files(self, name: str, files: dict[str, tuple[str, int]]) -> None:
         """Make an installed package own files: {absolute path: (text, mode)}."""
@@ -119,6 +122,16 @@ class AptRoot:
             self._files[name] = ["/usr", "/usr/share", app]
             self._desktop[app] = launcher
 
+    def add_removed_with_config(self, name: str, version: str = "1.0", *, priority: str = "optional",
+                                essential: bool = False) -> None:
+        """Add a package dpkg lists as removed but not purged (the "rc" state)."""
+        self._rc.append(_Package(name, version, 0, "misc", priority, essential, "",
+                                 "A fixture package", config_files_only=True))
+
+    def add_cached_deb(self, filename: str, size: int) -> None:
+        """Leave a downloaded package file of this size in the apt package cache."""
+        self._cache[filename] = size
+
     def add_available(self, name: str, version: str, *, depends: str = "") -> None:
         """Add a package to the repository's Packages list (not installed)."""
         self._available.append(
@@ -143,7 +156,7 @@ class AptRoot:
         for repo in repos:
             self._write_repo_lists(root / "var/lib/apt/lists", repo, repos)
         (root / "var/lib/dpkg/status").write_text(
-            "".join(_stanza(p, installed=True) for p in self._installed)
+            "".join(_stanza(p, installed=True) for p in (*self._installed, *self._rc))
         )
         (root / "var/lib/apt/lists" / _LISTS_FILE).write_text(
             "".join(_stanza(p, installed=False) for p in self._available)
@@ -173,6 +186,10 @@ class AptRoot:
                 f"{hashlib.md5(c).hexdigest()}  {p.lstrip('/')}\n" for p, c in files.items()))
             if self._conffiles[name]:
                 (info / f"{name}.conffiles").write_text("\n".join(self._conffiles[name]) + "\n")
+        archives = root / "var/cache/apt/archives"
+        archives.mkdir(parents=True, exist_ok=True)
+        for filename, size in self._cache.items():
+            (archives / filename).write_bytes(b"x" * size)
         for app, text in self._desktop.items():
             (root / app.lstrip("/")).write_text(text)
         for file, (text, mode) in self._contents.items():
@@ -217,7 +234,8 @@ def desktop_entry(
 def _stanza(p: _Package, *, installed: bool) -> str:
     lines = [f"Package: {p.name}"]
     if installed:
-        lines.append("Status: install ok installed")
+        lines.append("Status: deinstall ok config-files" if p.config_files_only
+                     else "Status: install ok installed")
     lines += [f"Priority: {p.priority}", f"Section: {p.section}"]
     if p.essential:
         lines.append("Essential: yes")
