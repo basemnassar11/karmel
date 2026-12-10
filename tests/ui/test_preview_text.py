@@ -2,9 +2,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from karmel.core.model import (
-    InstalledItem, LeftoverEntry, Preview, ProtectedHit, RemovalMode, Source,
+    CleanupEntry, CleanupKind, CleanupStep, FileRemoval, InstalledItem, LeftoverEntry, Preview,
+    ProtectedHit, RemovalMode, Source,
 )
-from karmel.ui.preview_text import confirm_text, leftover_text, refusal_lines, space_text
+from karmel.ui.preview_text import (
+    cleanup_entry_text, cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines,
+    space_text,
+)
 
 
 def item(name):
@@ -66,3 +70,89 @@ def test_leftover_user_data_row_shows_the_full_path_and_size():
     entry = LeftoverEntry(Path("/home/me/.config/app"), 2048, ticked=False)
 
     assert leftover_text(entry) == ("/home/me/.config/app", "2.0\u00a0kB")
+
+
+def test_unremovable_item_is_refused_with_its_reason():
+    stuck = replace(preview(), cannot_remove="Can't be removed safely: no record of what it installed")
+
+    assert refusal_lines(stuck) == ["Can't be removed safely: no record of what it installed"]
+    assert confirm_text(stuck).sensitive is False
+
+
+def test_file_lines_say_what_is_trashed_and_what_is_deleted():
+    p = replace(
+        preview(),
+        files=(FileRemoval(Path("/home/me/Applications/A.AppImage"), 10, to_trash=True),
+               FileRemoval(Path("/opt/a"), 10, to_trash=False)),
+    )
+
+    assert file_lines(p) == [
+        "/home/me/Applications/A.AppImage (moved to Trash; empty Trash to free it)",
+        "/opt/a (deleted)",
+    ]
+
+
+def test_cleanup_step_row_counts_what_it_removes_and_the_size():
+    step = CleanupStep(CleanupKind.PACKAGE_CACHE, (CleanupEntry("a.deb", 1000), CleanupEntry("b.deb", 500)))
+
+    assert cleanup_step_text(step) == ("Clear the package cache", "2 items, 1.5\u00a0kB")
+
+
+def test_a_skipped_cleanup_step_gives_the_reason():
+    step = CleanupStep(CleanupKind.UNUSED_PACKAGES, (CleanupEntry("sudo", 0),),
+                       (ProtectedHit(item("sudo"), ("It lets administrators run commands.",)),))
+
+    assert cleanup_step_text(step) == (
+        "Remove unused packages", "Skipped. sudo: It lets administrators run commands.")
+
+
+def test_a_runtime_still_in_use_is_refused_naming_the_apps_that_use_it():
+    runtime = replace(preview(), item=item("org.example.Platform"), in_use_by=(item("a.One"), item("a.Two")))
+
+    assert confirm_text(runtime).sensitive is False
+    assert refusal_lines(runtime) == [
+        "org.example.Platform is still used by a.One, a.Two. Remove those first."]
+
+
+def test_the_unused_runtimes_step_has_its_own_title():
+    step = CleanupStep(CleanupKind.UNUSED_RUNTIMES, (CleanupEntry("rt.A", 2048),))
+
+    assert cleanup_step_text(step) == ("Remove unused runtimes", "1 item, 2.0\u00a0kB")
+def test_a_snap_others_use_cannot_be_removed_and_the_refusal_names_them():
+    used = replace(preview(), item=item("gtk-theme"), used_by=("bitwarden", "spotify"))
+
+    text = confirm_text(used)
+
+    assert used.refused and text.sensitive is False
+    assert text.reason == "Karmel will not remove this: other apps need it."
+    assert refusal_lines(used) == [
+        "gtk-theme provides content that bitwarden, spotify use. They would stop working."]
+
+
+def test_cleanup_entry_row_shows_the_snap_then_its_revision_and_size():
+    entry = CleanupEntry("firefox", 2048, "Revision 9303")
+
+    assert cleanup_entry_text(entry) == ("firefox", "Revision 9303 \u00b7 2.0\u00a0kB")
+
+
+def test_cleanup_entry_without_a_detail_shows_only_the_size():
+    assert cleanup_entry_text(CleanupEntry("a.deb", 2048)) == ("a.deb", "2.0\u00a0kB")
+
+
+def test_the_old_snap_revisions_step_warns_that_those_snaps_cannot_roll_back():
+    step = CleanupStep(CleanupKind.OLD_SNAP_REVISIONS, (CleanupEntry("firefox", 1000, "Revision 9303"),))
+
+    title, subtitle = cleanup_step_text(step)
+
+    assert title == "Old versions of other snaps"
+    assert subtitle == ("1 item, 1.0\u00a0kB Those snaps cannot roll back to an earlier version "
+                        "afterwards.")
+
+
+def test_left_behind_step_row_counts_entries_and_an_entry_shows_no_size():
+    one = CleanupStep(CleanupKind.LEFT_BEHIND, (CleanupEntry("/etc/x", 0, "Service link"),))
+    two = CleanupStep(CleanupKind.LEFT_BEHIND, one.entries * 2)
+
+    assert cleanup_step_text(one) == ("Remove left-behind entries", "1 item")
+    assert cleanup_step_text(two) == ("Remove left-behind entries", "2 items")
+    assert cleanup_entry_text(one.entries[0]) == ("/etc/x", "Service link")

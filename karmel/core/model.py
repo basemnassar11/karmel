@@ -180,6 +180,24 @@ class RemovalMode(enum.Enum):
 
 
 @dataclass(frozen=True)
+class FileRemoval:
+    """One file or directory a Removal would take. Nothing here deletes it."""
+
+    path: Path
+    size: int  # bytes; a directory counts everything inside it
+    to_trash: bool  # in the user's home: moved to the Trash, not deleted
+
+
+@dataclass(frozen=True)
+class CleanupEntry:
+    """One thing a Cleanup Step would remove: a package name, a file name or a snap."""
+
+    name: str
+    size: int  # bytes
+    detail: str = ""  # what tells entries of one name apart, e.g. "Revision 9303"
+
+
+@dataclass(frozen=True)
 class Simulation:
     """What a Source's own resolver says a Removal would do. Nothing was changed.
 
@@ -189,12 +207,31 @@ class Simulation:
     kept_dependencies: orphans the caller asked to keep; they stay, marked
         Explicitly Installed.
     dependent_items: other Installed Items that would be removed because they need the item.
+    in_use_by: Installed Items that still use the item (a Flatpak runtime an app runs on):
+        any one refuses the Removal.
+    used_by: names of other installed items that use this one (a snap's shared content,
+        say); the Removal is refused while any exist.
     """
 
     orphaned_dependencies: tuple[InstalledItem, ...] = ()
     kept_dependencies: tuple[InstalledItem, ...] = ()
     dependent_items: tuple[InstalledItem, ...] = ()
     space_freed: int = 0  # bytes
+    # File-based Sources (AppImage, Manual Install) only; see FileRemoval.
+    files: tuple[FileRemoval, ...] = ()  # the item itself
+    cleanup_files: tuple[FileRemoval, ...] = ()  # its launcher, autostart entry and icons
+    refresh_caches: bool = False  # refresh the desktop and icon caches afterwards
+    cannot_remove: str = ""  # why the item is listed but never removed; "" when it can be
+    used_by: tuple[str, ...] = ()
+    # APT's Cleanup Step candidates, as they stand once this Removal has happened.
+    unused_packages: tuple[InstalledItem, ...] = ()  # autoremovable before this Operation
+    leftover_config: tuple[InstalledItem, ...] = ()  # in dpkg's "rc" state before this Operation
+    cached_files: tuple[CleanupEntry, ...] = ()  # downloaded package files
+    in_use_by: tuple[InstalledItem, ...] = ()
+    # Flatpak's Cleanup Step candidate: runtimes and extensions no app uses once the item is gone.
+    unused_refs: tuple[InstalledItem, ...] = ()
+    # Snap's Cleanup Step candidate: disabled revisions of snaps other than the item.
+    old_revisions: tuple[CleanupEntry, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -214,11 +251,70 @@ class LeftoverEntry:
     ticked: bool  # pre-ticked: only under "Remove completely"
 
 
+class LeftBehindKind(enum.Enum):
+    SYSTEMD_LINK = "Service link"
+    AUTOSTART = "Autostart entry"
+    MIME_ASSOCIATION = "File association"
+
+
+@dataclass(frozen=True)
+class LeftBehindEntry:
+    """A Left-behind Entry: dangling, not owned by any package, never a mask.
+
+    path: the link, autostart file or mimeapps.list that holds it.
+    detail: for a file association, "<mime type>: <missing launcher id>"; else "".
+    """
+
+    kind: LeftBehindKind
+    path: Path
+    detail: str = ""
+
+
+class CleanupKind(enum.Enum):
+    """The Cleanup Steps, in the order the Preview lists them."""
+
+    UNUSED_PACKAGES = "Unused Packages"
+    LEFTOVER_CONFIG = "Leftover configuration"
+    PACKAGE_CACHE = "Package cache"
+    LAUNCHERS_AND_ICONS = "Launchers and icons"  # AppImage and Manual Install
+    UNUSED_RUNTIMES = "Unused runtimes"  # Flatpak
+    OLD_SNAP_REVISIONS = "Old versions of other snaps"
+    LEFT_BEHIND = "Left-behind Entries"  # any Source
+
+
+@dataclass(frozen=True)
+class CleanupStep:
+    """One Cleanup Step in the Preview, with its own checkbox.
+
+    protected_hits: Protected Items the step would take; any hit skips the step
+    (the rest of the Operation still runs).
+    """
+
+    kind: CleanupKind
+    entries: tuple[CleanupEntry, ...]
+    protected_hits: tuple[ProtectedHit, ...] = ()
+
+    @property
+    def skipped(self) -> bool:
+        return bool(self.protected_hits)
+
+    @property
+    def ticked(self) -> bool:
+        """Ticked by default, unless the step is skipped."""
+        return not self.skipped
+
+    @property
+    def size(self) -> int:
+        return sum(e.size for e in self.entries)
+
+
 @dataclass(frozen=True)
 class Preview:
     """The simulated result of a Removal, shown before anything changes.
 
     protected_hits: Protected Items the Removal would take; any hit refuses it.
+    in_use_by: Installed Items that still use the item; any one refuses it too.
+    used_by: other installed items that use this one; any of them refuses it too.
     warnings: plain-language cautions the user reads before confirming.
     """
 
@@ -231,10 +327,17 @@ class Preview:
     protected_hits: tuple[ProtectedHit, ...] = ()
     warnings: tuple[str, ...] = ()
     leftover_user_data: tuple[LeftoverEntry, ...] = ()
+    files: tuple[FileRemoval, ...] = ()
+    cleanup_files: tuple[FileRemoval, ...] = ()
+    refresh_caches: bool = False
+    cannot_remove: str = ""
+    used_by: tuple[str, ...] = ()
+    cleanup_steps: tuple[CleanupStep, ...] = ()
+    in_use_by: tuple[InstalledItem, ...] = ()
 
     @property
     def refused(self) -> bool:
-        return bool(self.protected_hits)
+        return bool(self.protected_hits or self.in_use_by or self.used_by or self.cannot_remove)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:

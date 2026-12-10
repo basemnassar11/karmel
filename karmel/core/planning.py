@@ -9,8 +9,11 @@ from pathlib import Path
 from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core import protected
 from karmel.core.classification import is_application
+from karmel.backends.left_behind import find_left_behind
 from karmel.core.leftovers import find_leftover_user_data
-from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
+from karmel.core.model import (
+    CleanupEntry, CleanupKind, CleanupStep, InstalledItem, LeftBehindEntry, Preview, RemovalMode, Simulation, Source,
+)
 from karmel.core.protected import MachineFacts
 from karmel.i18n import _
 
@@ -33,6 +36,7 @@ def plan_removal(
     machine: MachineFacts,
     inventory: Iterable[InstalledItem] = (),
     home: Path | None = None,
+    system_root: Path | None = None,
 ) -> Preview:
     """Simulate removing item; `keep` names the Orphaned Dependencies the user unticked.
 
@@ -41,6 +45,8 @@ def plan_removal(
     Changes nothing. Re-plan with a new `keep` on every tick change.
     With a home folder, the Preview also offers the item's Leftover User Data (read-only);
     `inventory` is every Installed Item, so a folder two items claim is not offered.
+    With a system root ("/" on a real machine), every Source also gets the Left-behind
+    Entries Cleanup Step: all that are dangling now, in system locations and under home.
     Raises SimulationCancelled when cancelled() turns true.
     """
     sim = backend.simulate(item, mode, keep, progress, cancelled)
@@ -53,19 +59,82 @@ def plan_removal(
         apps = sum(is_application(replace(i, explicitly_installed=False))
                    for i in sim.kept_dependencies)
         warnings = (_metapackage_warning(item.name, apps),)
+    leftovers = find_leftover_user_data(item, inventory, home, mode) if home else ()
+    if item.source is Source.SNAP:
+        # snapd deletes ~/snap/<name> itself whatever is ticked, so it is a warning, not a tick.
+        warnings = (_snap_data_warning(item.name, mode),)
+        leftovers = tuple(e for e in leftovers if e.path != home / "snap" / item.name)
     return Preview(
         item=item,
         mode=mode,
         orphaned_dependencies=sim.orphaned_dependencies,
         kept_dependencies=sim.kept_dependencies,
         dependent_items=sim.dependent_items,
+        in_use_by=sim.in_use_by,
         space_freed=sim.space_freed,
         protected_hits=protected.check(
             (item, *sim.orphaned_dependencies, *sim.dependent_items), machine),
         warnings=warnings,
-        leftover_user_data=(
-            find_leftover_user_data(item, inventory, home, mode) if home else ()),
+        files=sim.files,
+        cleanup_files=sim.cleanup_files,
+        refresh_caches=sim.refresh_caches,
+        cannot_remove=sim.cannot_remove,
+        leftover_user_data=leftovers,
+        used_by=sim.used_by,
+        cleanup_steps=(
+            *_cleanup_steps(item, sim, machine),
+            *(_left_behind_step(system_root, home) if system_root else ()),
+        ),
     )
+
+
+def _left_behind_step(root: Path, home: Path | None) -> tuple[CleanupStep, ...]:
+    def entry(e: LeftBehindEntry) -> CleanupEntry:
+        detail = f"{e.kind.value}: {e.detail}" if e.detail else e.kind.value
+        return CleanupEntry(str(e.path), 0, detail)
+
+    return (CleanupStep(CleanupKind.LEFT_BEHIND,
+                        tuple(entry(e) for e in find_left_behind(root, home))),)
+
+
+def _cleanup_steps(
+    item: InstalledItem, sim: Simulation, machine: MachineFacts,
+) -> tuple[CleanupStep, ...]:
+    """The item's Source's Cleanup Steps, each checked against the Protected Item rules on its own."""
+    if item.source is Source.SNAP:
+        # Old revisions of other snaps are never an item, so nothing protected can be in them.
+        return (CleanupStep(CleanupKind.OLD_SNAP_REVISIONS, sim.old_revisions),) if sim.old_revisions else ()
+    if item.source is Source.APT:
+        return _apt_cleanup_steps(sim, machine)
+    if item.source is Source.FLATPAK:
+        return _flatpak_cleanup_steps(sim, machine)
+    return _file_cleanup_steps(sim)
+
+
+def _apt_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
+    def entries(items):
+        return tuple(CleanupEntry(i.name, i.installed_size) for i in items)
+
+    return (
+        CleanupStep(CleanupKind.UNUSED_PACKAGES, entries(sim.unused_packages),
+                    protected.check(sim.unused_packages, machine)),
+        CleanupStep(CleanupKind.LEFTOVER_CONFIG, entries(sim.leftover_config),
+                    protected.check(sim.leftover_config, machine)),
+        CleanupStep(CleanupKind.PACKAGE_CACHE, sim.cached_files),
+    )
+
+
+def _file_cleanup_steps(sim: Simulation) -> tuple[CleanupStep, ...]:
+    """AppImage and Manual Install: one step for the launcher, autostart entry and icons."""
+    if not sim.cleanup_files:
+        return ()
+    return (CleanupStep(CleanupKind.LAUNCHERS_AND_ICONS,
+                        tuple(CleanupEntry(str(f.path), f.size) for f in sim.cleanup_files)),)
+
+
+def _flatpak_cleanup_steps(sim: Simulation, machine: MachineFacts) -> tuple[CleanupStep, ...]:
+    entries = tuple(CleanupEntry(i.name, i.installed_size) for i in sim.unused_refs)
+    return (CleanupStep(CleanupKind.UNUSED_RUNTIMES, entries, protected.check(sim.unused_refs, machine)),)
 
 
 def _metapackage_warning(name: str, apps: int) -> str:
@@ -76,3 +145,15 @@ def _metapackage_warning(name: str, apps: int) -> str:
         "packages they need, marked as installed by you. Future upgrades will no longer "
         "remove or replace them when Ubuntu changes the desktop, so they behave differently."
     ).format(name=name, kept=kept)
+
+
+def _snap_data_warning(name: str, mode: RemovalMode) -> str:
+    """ADR 0003: say plainly that snapd deletes the data, and whether a backup is kept."""
+    if mode is RemovalMode.REMOVE_COMPLETELY:
+        return _(
+            "Removing {name} deletes its data in ~/snap/{name}. No backup is kept."
+        ).format(name=name)
+    return _(
+        "Removing {name} deletes its data in ~/snap/{name}. snapd keeps a backup snapshot "
+        "for 31 days."
+    ).format(name=name)
