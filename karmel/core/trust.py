@@ -15,7 +15,7 @@ import enum
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from karmel.core.model import AptRepo, InstalledItem, Source
+from karmel.core.model import AptRepo, InstalledItem, SnapFacts, Source
 from karmel.i18n import _
 
 
@@ -74,6 +74,44 @@ def _is_signed_third_party(r: AptRepo) -> bool:
     return r.signed and not (_is_ubuntu(r) or _is_esm(r) or _is_ppa(r))
 
 
+def _snap(item: InstalledItem, keep: Callable[[SnapFacts], bool]) -> bool:
+    return item.source is Source.SNAP and item.snap is not None and keep(item.snap)
+
+
+# snapd channels are track/risk[/branch], and the track may be left out ("stable").
+def _risk(channel: str) -> str:
+    return next((p for p in channel.split("/") if p in ("stable", "candidate", "beta", "edge")), "")
+
+
+def _is_devmode(f: SnapFacts) -> bool:
+    return f.devmode or f.confinement == "devmode"
+
+
+# ponytail: a hand-picked list of interfaces that reach beyond the snap's own sandbox;
+# `home` and `network` are left out because ordinary apps use them.
+POWERFUL_INTERFACES = {
+    "account-control": _("Connected to the account-control interface, which can change "
+                         "user accounts."),
+    "block-devices": _("Connected to the block-devices interface, which gives access to disks."),
+    "docker-support": _("Connected to the docker-support interface, which allows container "
+                        "tooling that can reach most of the system."),
+    "kernel-module-control": _("Connected to the kernel-module-control interface, which can "
+                               "load code into the kernel."),
+    "kubernetes-support": _("Connected to the kubernetes-support interface, which allows "
+                            "container tooling that can reach most of the system."),
+    "lxd-support": _("Connected to the lxd-support interface, which allows full control "
+                     "of containers."),
+    "network-control": _("Connected to the network-control interface, which can reconfigure "
+                         "the network."),
+    "personal-files": _("Connected to the personal-files interface, which gives access to "
+                        "chosen files in your home folder."),
+    "snapd-control": _("Connected to the snapd-control interface, which can install and "
+                       "remove other snaps."),
+    "system-files": _("Connected to the system-files interface, which gives access to "
+                      "chosen system files."),
+}
+
+
 # -- the rules ---------------------------------------------------------------
 
 RULES: tuple[Rule, ...] = (
@@ -121,6 +159,32 @@ RULES: tuple[Rule, ...] = (
          TrustLevel.TRUSTED,
          lambda i: _("These files could not be read, so they were not checked: {files}.")
          .format(files=", ".join(i.checksums.unreadable))),
+    # Snap
+    Rule(lambda i: _snap(i, lambda f: f.publisher_validation in ("verified", "starred")
+                         and f.confinement == "strict")
+         and _risk(i.channel) == "stable",
+         TrustLevel.TRUSTED,
+         _("From a verified or starred publisher, strictly confined, on the stable channel.")),
+    Rule(lambda i: _snap(i, lambda f: f.store_signed
+                         and f.publisher_validation not in ("verified", "starred")),
+         TrustLevel.LIKELY_SAFE,
+         _("The publisher is not verified or starred by the Snap Store.")),
+    Rule(lambda i: _snap(i, lambda f: f.confinement == "classic"),
+         TrustLevel.LIKELY_SAFE,
+         _("Uses classic confinement, so it is not sandboxed from your system.")),
+    Rule(lambda i: i.source is Source.SNAP and _risk(i.channel) in ("candidate", "beta", "edge"),
+         TrustLevel.LIKELY_SAFE,
+         _("Tracks a candidate, beta or edge channel, which is not the publisher's "
+           "stable release.")),
+    *(Rule(lambda i, name=name: _snap(i, lambda f: name in f.connected_interfaces),
+           TrustLevel.LIKELY_SAFE, text)
+      for name, text in POWERFUL_INTERFACES.items()),
+    Rule(lambda i: _snap(i, _is_devmode),
+         TrustLevel.UNVERIFIED,
+         _("Runs in devmode, so its sandbox is switched off.")),
+    Rule(lambda i: _snap(i, lambda f: not f.store_signed),
+         TrustLevel.UNVERIFIED,
+         _("Installed locally without a store signature, so nothing vouches for it.")),
 )
 
 _NO_RULE = Evidence(

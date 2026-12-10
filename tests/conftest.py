@@ -1,6 +1,7 @@
 import pytest
 
 from tests.support.apt_root import AptRoot
+from tests.support.fs_tree import FsTree
 
 
 @pytest.fixture
@@ -19,6 +20,12 @@ def tool_root(apt_root):
         conffiles=("/etc/tool.conf",),
     )
     return apt_root.build()
+
+
+@pytest.fixture
+def fs(tmp_path):
+    """A fixture filesystem tree (fake home, /opt, /usr/local)."""
+    return FsTree(tmp_path / "fs")
 
 
 @pytest.fixture

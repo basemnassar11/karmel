@@ -1,0 +1,173 @@
+"""Manual Install Source backend: software no package manager owns.
+
+Directories directly in /opt, software in /usr/local, and launchers in the
+system or user launcher directories that no deb owns.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from karmel.backends.appimage import is_appimage
+from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
+from karmel.backends.desktop_entry import exec_program, is_visible, read_entry
+from karmel.backends.filefacts import read_file_facts
+from karmel.core.model import InstalledItem, Source
+
+# Under /usr/local: files in these are tools; any other directory not listed
+# in _USR_LOCAL_STANDARD (such as /usr/local/go) is a whole installed program.
+_USR_LOCAL_BIN_DIRS = ("bin", "sbin", "games")
+_USR_LOCAL_STANDARD = {"bin", "sbin", "games", "lib", "libexec", "share", "etc",
+                       "include", "src", "man"}
+_DPKG_PREFIXES = ("/usr/share/applications/", "/usr/local/", "/opt/")
+
+
+class ManualInstallBackend(SourceBackend):
+    source = Source.MANUAL
+
+    def __init__(self, root: str | Path = "/", home: str | Path | None = None):
+        # root is "/" on a real machine; tests pass a fixture filesystem tree.
+        self._root = Path(root)
+        self._home = Path(home) if home else Path.home()
+
+    def is_available(self) -> bool:
+        return self._root.is_dir()
+
+    def list_items(
+        self,
+        progress: ProgressFn | None = None,
+        cancelled: CancelledFn | None = None,
+    ) -> list[InstalledItem]:
+        owned = self._package_owned()
+        launchers = self._launchers()
+        programs = [
+            (p, is_visible(e)) for _, e in launchers if (p := exec_program(e))
+        ]
+        candidates = (
+            [(d.name, d, _launched_from(d, programs)) for d in self._opt_dirs(owned)]
+            + [(p.name, p, False) for p in self._usr_local(owned)]
+            + [
+                (path.stem, path, is_visible(entry))
+                for path, entry in launchers
+                if self._logical(path) not in owned and not _launches_appimage(entry)
+            ]
+        )
+        items = []
+        for done, (name, path, visible) in enumerate(candidates):
+            if cancelled and cancelled():
+                raise ScanCancelled
+            st = path.lstat()
+            items.append(
+                InstalledItem(
+                    name=name,
+                    version="",
+                    source=Source.MANUAL,
+                    installed_size=_size(path, st),
+                    explicitly_installed=True,
+                    has_visible_launcher=visible,
+                    file_facts=read_file_facts(path, st),
+                )
+            )
+            if progress:
+                progress(done + 1, len(candidates))
+        return items
+
+    def _opt_dirs(self, owned: set[str]) -> list[Path]:
+        return [
+            d for d in _subdirs(self._root / "opt") if self._logical(d) not in owned
+        ]
+
+    def _usr_local(self, owned: set[str]) -> list[Path]:
+        # ponytail: setuid files inside a directory install are not looked for yet.
+        base = self._root / "usr/local"
+        found = [f for sub in _USR_LOCAL_BIN_DIRS for f in _regular_files(base / sub)]
+        found += [d for d in _subdirs(base) if d.name not in _USR_LOCAL_STANDARD]
+        return [p for p in found if self._logical(p) not in owned]
+
+    def _launchers(self) -> list[tuple[Path, dict[str, str]]]:
+        dirs = [
+            self._root / "usr/share/applications",
+            self._root / "usr/local/share/applications",
+            self._home / ".local/share/applications",
+        ]
+        found = []
+        for d in dirs:
+            for f in _regular_files(d):
+                entry = read_entry(f) if f.suffix == ".desktop" else None
+                if entry is not None:
+                    found.append((f, entry))
+        return found
+
+    def _logical(self, path: Path) -> str:
+        """The path as the machine sees it (without the fixture root)."""
+        try:
+            return "/" + str(path.relative_to(self._root))
+        except ValueError:
+            return str(path)
+
+    def _package_owned(self) -> set[str]:
+        """Paths of interest that a deb owns, from dpkg's info/*.list files.
+
+        For /opt only the top directory is kept: /opt/<x> is owned if any file below it is.
+        """
+        owned: set[str] = set()
+        for listing in (self._root / "var/lib/dpkg/info").glob("*.list"):
+            try:
+                lines = listing.read_text(errors="replace").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                if line.startswith(_DPKG_PREFIXES):
+                    owned.add("/".join(line.split("/")[:3]) if line.startswith("/opt/") else line)
+        return owned
+
+    def simulate(self, item: InstalledItem):
+        raise NotImplementedError("Manual Install simulation arrives with the Preview ticket")
+
+    def execute(self, item: InstalledItem):
+        raise NotImplementedError("Manual Install execution arrives with the Removal ticket")
+
+
+def _subdirs(folder: Path) -> list[Path]:
+    try:
+        with os.scandir(folder) as it:
+            return sorted(
+                Path(e.path) for e in it if e.is_dir(follow_symlinks=False)
+            )
+    except OSError:
+        return []
+
+
+def _regular_files(folder: Path) -> list[Path]:
+    try:
+        with os.scandir(folder) as it:
+            return sorted(
+                Path(e.path) for e in it if e.is_file(follow_symlinks=False)
+            )
+    except OSError:
+        return []
+
+
+def _launched_from(directory: Path, programs: list[tuple[str, bool]]) -> bool:
+    """True if a visible launcher starts a program inside /opt/<directory>."""
+    prefix = f"/opt/{directory.name}/"
+    return any(visible and program.startswith(prefix) for program, visible in programs)
+
+
+def _launches_appimage(entry: dict[str, str]) -> bool:
+    program = exec_program(entry)
+    return bool(program) and Path(program).is_file() and is_appimage(Path(program))
+
+
+def _size(path: Path, st: os.stat_result) -> int:
+    if not path.is_dir() or path.is_symlink():
+        return st.st_size
+    total = 0
+    for dirpath, _dirs, files in os.walk(path):  # os.walk does not follow symlinked dirs
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total

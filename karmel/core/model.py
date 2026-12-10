@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 
@@ -45,6 +45,44 @@ class AptRepo:
     signed: bool  # apt verified the repository's signature
 
 
+class FlatpakKind(enum.Enum):
+    APP = "app"
+    RUNTIME = "runtime"
+    EXTENSION = "extension"  # a runtime that declares ExtensionOf
+
+
+@dataclass(frozen=True)
+class FlatpakPermissions:
+    """The sandbox permissions from a Flatpak's own metadata (overrides not applied)."""
+
+    shared: tuple[str, ...] = ()
+    sockets: tuple[str, ...] = ()
+    devices: tuple[str, ...] = ()
+    filesystems: tuple[str, ...] = ()
+    features: tuple[str, ...] = ()
+    session_bus: tuple[tuple[str, str], ...] = ()  # (bus name, policy)
+    system_bus: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class FlatpakFacts:
+    """What libflatpak reports about one Flatpak; later Trust rules read these."""
+
+    ref: str  # e.g. app/org.gnome.Calculator/x86_64/stable
+    kind: FlatpakKind
+    per_user: bool  # user installation, as opposed to the system one
+    origin: str  # remote name the ref came from
+    origin_url: str | None = None
+    remote_gpg_verify: bool | None = None  # None: the remote is gone, so unknown
+    permissions: FlatpakPermissions = field(default_factory=FlatpakPermissions)
+    end_of_life: str | None = None  # reason (or the ref that replaces it)
+    flathub_verified: bool | None = None  # None: local metadata cannot tell
+
+    @property
+    def installation_label(self) -> str:
+        return "user" if self.per_user else "system"
+
+
 @dataclass(frozen=True)
 class ChecksumCheck:
     """Where verifying an APT item's installed files against its package checksums stands."""
@@ -72,6 +110,18 @@ class SnapFacts:
 
 
 @dataclass(frozen=True)
+class FileFacts:
+    """Facts about the file or directory behind an AppImage or Manual Install,
+    for the trust rules. setuid/setgid are only recorded for regular files."""
+
+    path: str
+    owner: str
+    world_writable: bool = False
+    setuid: bool = False
+    setgid: bool = False
+
+
+@dataclass(frozen=True)
 class InstalledItem:
     """One unit installed by exactly one Source, with the facts backends report."""
 
@@ -95,3 +145,52 @@ class InstalledItem:
     snap: SnapFacts | None = None  # set for Snap items only
     trust_rating: TrustRating | None = None  # None until the trust engine rates the item
     checksums: ChecksumCheck | None = None  # APT only; None when not verified or not applicable
+    file_facts: FileFacts | None = None  # AppImage and Manual Install only
+    flatpak: FlatpakFacts | None = None  # set for Flatpak items only
+
+
+class RemovalMode(enum.Enum):
+    """Either keep system configuration or remove it too (GLOSSARY.md: Removal Mode)."""
+
+    REMOVE = "Remove"
+    REMOVE_COMPLETELY = "Remove completely"
+
+
+@dataclass(frozen=True)
+class Simulation:
+    """What a Source's own resolver says a Removal would do. Nothing was changed.
+
+    Source-neutral: every backend answers in these terms.
+    orphaned_dependencies: removed along with the item (Unused Packages that were
+        already there are not included).
+    kept_dependencies: orphans the caller asked to keep; they stay, marked
+        Explicitly Installed.
+    dependent_items: other Installed Items that would be removed because they need the item.
+    """
+
+    orphaned_dependencies: tuple[InstalledItem, ...] = ()
+    kept_dependencies: tuple[InstalledItem, ...] = ()
+    dependent_items: tuple[InstalledItem, ...] = ()
+    space_freed: int = 0  # bytes
+
+
+@dataclass(frozen=True)
+class Preview:
+    """The simulated result of a Removal, shown before anything changes."""
+
+    item: InstalledItem
+    mode: RemovalMode
+    orphaned_dependencies: tuple[InstalledItem, ...]
+    kept_dependencies: tuple[InstalledItem, ...]
+    dependent_items: tuple[InstalledItem, ...]
+    space_freed: int
+
+    @property
+    def mark_explicit(self) -> tuple[str, ...]:
+        """The plan's "mark Explicitly Installed" actions: the unticked dependencies."""
+        return tuple(sorted(i.name for i in self.kept_dependencies))
+
+    @property
+    def total_count(self) -> int:
+        """Everything the confirm button names: the item, its orphans and its dependents."""
+        return 1 + len(self.orphaned_dependencies) + len(self.dependent_items)

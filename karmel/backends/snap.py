@@ -69,7 +69,7 @@ class SnapBackend(SourceBackend):
                 progress(done + 1, len(snaps))
         return items
 
-    def simulate(self, item: InstalledItem):
+    def simulate(self, item, mode, keep=frozenset(), progress=None, cancelled=None):
         raise NotImplementedError("Snap simulation arrives with the Preview ticket")
 
     def execute(self, item: InstalledItem):

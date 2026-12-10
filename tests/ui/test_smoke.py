@@ -10,9 +10,11 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_startup_shows_the_window(tmp_path):
-    # Run in a private virtual display so the test never opens a window on the desktop.
+    # Run in a private virtual display so the test never opens a window on the desktop,
+    # and on a private session bus so parallel runs never share the app ID.
+    bus = ["dbus-run-session", "--"] if shutil.which("dbus-run-session") else []
     result = subprocess.run(
-        ["xvfb-run", "-a", sys.executable, "-m", "karmel", "--smoke-test"],
+        ["xvfb-run", "-a", *bus, sys.executable, "-m", "karmel", "--smoke-test"],
         capture_output=True, text=True, timeout=60,
     )
 

@@ -8,11 +8,15 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib  # noqa: E402
+from gi.repository import Adw, Gio, GLib  # noqa: E402
 
+from karmel.backends.appimage import AppImageBackend  # noqa: E402
 from karmel.backends.apt import AptBackend  # noqa: E402
+from karmel.backends.flatpak import FlatpakBackend  # noqa: E402
+from karmel.backends.manual import ManualInstallBackend  # noqa: E402
 from karmel.backends.snap import SnapBackend  # noqa: E402
 from karmel.i18n import _  # noqa: E402
+from karmel.preferences import Preferences  # noqa: E402
 from karmel.ui.window import MainWindow  # noqa: E402
 
 APP_ID = "io.github.basemnassar11.Karmel"
@@ -20,12 +24,22 @@ APP_ID = "io.github.basemnassar11.Karmel"
 
 class KarmelApp(Adw.Application):
     def __init__(self, smoke_test: bool = False):
-        super().__init__(application_id=APP_ID)
+        # Smoke runs must not fight over the app ID on a shared session bus.
+        flags = Gio.ApplicationFlags.NON_UNIQUE if smoke_test else Gio.ApplicationFlags.DEFAULT_FLAGS
+        super().__init__(application_id=APP_ID, flags=flags)
         self._smoke_test = smoke_test
         GLib.set_application_name(_("Karmel"))
 
     def do_activate(self):
-        window = MainWindow(application=self, backends=[AptBackend(), SnapBackend()],
+        prefs = Preferences()
+        backends = [
+            AptBackend(),
+            SnapBackend(),
+            FlatpakBackend(),
+            AppImageBackend(extra_folders=lambda: prefs.appimage_folders),
+            ManualInstallBackend(),
+        ]
+        window = MainWindow(application=self, backends=backends,
                             verify_checksums=not self._smoke_test)
         if self._smoke_test:
             # Startup smoke test: report once the window is on screen, then quit.

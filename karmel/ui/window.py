@@ -15,6 +15,7 @@ from karmel.i18n import _
 from karmel.ui.checksum_worker import ChecksumWorker
 from karmel.ui.details_text import details, sort_label
 from karmel.ui.row_text import TRUST_NOTE, describe, unavailable_notice
+from karmel.ui.preview_dialog import PreviewDialog
 from karmel.ui.scan_worker import ScanWorker
 
 
@@ -31,6 +32,7 @@ class MainWindow(Adw.ApplicationWindow):
         super().__init__(title=_("Karmel"), default_width=720, default_height=640, **kwargs)
         self._backends = backends
         self._verify_checksums = verify_checksums
+        self._by_source = {b.source: b for b in backends}
         self._worker: ScanWorker | None = None
         self._checker: ChecksumWorker | None = None
 
@@ -107,6 +109,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._selection = Gtk.SingleSelection(model=self._store, autoselect=False, can_unselect=True)
         self._selection.connect("notify::selected-item", lambda *_a: self._show_details())
         listview = Gtk.ListView(model=self._selection, factory=factory)
+        listview.connect("activate", self._on_row_activated)
         return Gtk.ScrolledWindow(child=listview, vexpand=True)
 
     def _build_details_pane(self) -> Gtk.Widget:
@@ -193,6 +196,13 @@ class MainWindow(Adw.ApplicationWindow):
             text = Gtk.Label(label=value, xalign=0, hexpand=True, wrap=True, selectable=True)
             self._facts.attach(name, 0, row, 1, 1)
             self._facts.attach(text, 1, row, 1, 1)
+
+    def _on_row_activated(self, _listview, position: int) -> None:
+        """Open the Removal Preview for the clicked item."""
+        item = self._store.get_item(position).item
+        backend = self._by_source.get(item.source)
+        if backend:
+            PreviewDialog(backend, item).present(self)
 
     # -- scanning -----------------------------------------------------------
 
