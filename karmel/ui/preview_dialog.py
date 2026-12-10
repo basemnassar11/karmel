@@ -271,9 +271,12 @@ class PreviewDialog(Adw.Dialog):
 
     def _ticked_steps(self, preview: Preview) -> list[CleanupKind]:
         """The Cleanup Steps to run after the Removal: those with something to clean and still
-        ticked. A step skipped for a Protected Item is sent too, so the summary can say so."""
+        ticked. A step skipped for a Protected Item is sent too, so the summary can say so. The
+        left-behind step is sent even with nothing found now: entries that only start dangling
+        after the Removal are still cleaned."""
         return [s.kind for s in preview.cleanup_steps
-                if s.entries and (s.skipped or self._step_ticks.get(s.kind, True))]
+                if (s.entries or s.kind is CleanupKind.LEFT_BEHIND)
+                and (s.skipped or self._step_ticks.get(s.kind, True))]
 
     def _start_operation(self) -> None:
         """Confirm: send exactly the Preview on screen. pkexec shows the password dialog."""

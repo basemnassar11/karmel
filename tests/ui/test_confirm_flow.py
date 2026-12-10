@@ -18,7 +18,9 @@ def run_dialog(mode, root) -> str:
         ["xvfb-run", "-a", *bus, sys.executable, "-m", "tests.support.dialog_flow_driver", mode, str(root)],
         capture_output=True, text=True, timeout=60, cwd=REPO)
     assert result.returncode == 0, result.stderr
-    return next(line for line in result.stdout.splitlines() if line.startswith(("OUTCOME", "TIMEOUT")))
+    lines = result.stdout.splitlines()  # the outcome's description can span lines
+    start = next(i for i, line in enumerate(lines) if line.startswith(("OUTCOME", "TIMEOUT")))
+    return "\n".join(lines[start:])
 
 
 @pytest.fixture
@@ -31,7 +33,8 @@ def root(apt_root):
 def test_confirming_removes_the_item_and_tells_the_window_to_rescan(root):
     line = run_dialog("ok", root)
 
-    assert line == "OUTCOME Removed | 2 items were removed (app, lib). No space was freed. | removed callback: True"
+    assert line == ("OUTCOME Removed | 2 items were removed (app, lib). No space was freed.\n"
+                    "left_behind: nothing to clean | removed callback: True")
     assert AptBackend(root).list_items() == []
 
 
