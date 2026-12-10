@@ -164,26 +164,33 @@ class FlatpakBackend(SourceBackend):
                 for r in inst.list_installed_refs()}
         return have & set(refs)
 
+    def unused_now(self, per_user: bool) -> set[str]:
+        """The refs libflatpak finds unused right now, in that kind of installation."""
+        return {r.format_ref() for inst in self._installations() if inst.get_is_user() == per_user
+                for r in inst.list_unused_refs()}
+
     def execute(self, item: InstalledItem) -> list[str]:
-        """Uninstall the item's ref in its own installation, and with it the refs nothing uses
-        afterwards, in one libflatpak transaction. Returns every ref removed.
+        """Uninstall the item's own ref. Its unused runtimes are a separate Cleanup Step (uninstall)."""
+        return self.uninstall([item.flatpak.ref], item.flatpak.per_user)
+
+    def uninstall(self, refs: list[str], per_user: bool) -> list[str]:
+        """Uninstall exactly these refs, in the installation of that kind that has the first, in
+        one libflatpak transaction. Returns the refs libflatpak reports removed.
 
         The transaction is asked what it is about to remove before it removes anything; if that
-        is more than the Preview showed (the item and its unused refs), nothing is removed and
-        PreviewChanged is raised. FlatpakFailed when libflatpak stops part way.
+        is anything else (it would have to be more: dependencies, say), nothing is removed and
+        PreviewChanged is raised. FlatpakFailed when libflatpak stops with an error.
         """
-        inst, ref = self._find(item)
-        allowed = {ref.format_ref(), *(i.flatpak.ref for i in self._unused_refs(inst, ref, None))}
+        inst, _first = self._locate(refs[0], per_user)
         transaction = self._transactions(inst)
         transaction.set_no_interaction(True)
-        transaction.set_include_unused_uninstall_ops(True)
         removed: list[str] = []
         errors: list[str] = []
         unexpected: list[str] = []
 
         def ready(_t) -> bool:
             planned = [(op.get_operation_type().value_nick, op.get_ref()) for op in transaction.get_operations()]
-            unexpected.extend(r for kind, r in planned if kind != "uninstall" or r not in allowed)
+            unexpected.extend(r for kind, r in planned if kind != "uninstall" or r not in refs)
             return not unexpected
 
         def failed(_t, op, error, _details) -> bool:
@@ -193,7 +200,8 @@ class FlatpakBackend(SourceBackend):
         transaction.connect("ready", ready)
         transaction.connect("operation-error", failed)
         transaction.connect("operation-done", lambda _t, op, _commit, _result: removed.append(op.get_ref()))
-        transaction.add_uninstall(ref.format_ref())
+        for ref in refs:
+            transaction.add_uninstall(ref)
         try:
             transaction.run()
         except GLib.Error as error:

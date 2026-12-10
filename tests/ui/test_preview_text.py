@@ -33,10 +33,14 @@ def test_confirm_button_names_the_total_and_is_enabled_for_an_apt_item():
     assert text.reason == "An administrator will be asked to approve this"
 
 
-def test_confirm_button_stays_disabled_for_a_source_that_cannot_be_removed_yet():
-    snap = replace(preview(), item=InstalledItem("app", "1", Source.SNAP, 0, True))
+def test_confirm_button_is_enabled_for_a_snap():
+    assert confirm_text(replace(preview(), item=InstalledItem("app", "1", Source.SNAP, 0, True))).sensitive
 
-    text = confirm_text(snap)
+
+def test_confirm_button_stays_disabled_for_a_source_that_cannot_be_removed_yet():
+    flatpak = replace(preview(), item=InstalledItem("app", "1", Source.FLATPAK, 0, True))
+
+    text = confirm_text(flatpak)
 
     assert text.sensitive is False
     assert text.reason == "Removal arrives in a later version"

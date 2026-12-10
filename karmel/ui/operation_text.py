@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from gi.repository import GLib
 
+from karmel.helper.protocol import StepResult
 from karmel.i18n import _
 from karmel.launcher import Outcome, OutcomeKind
 
@@ -21,10 +22,45 @@ class ResultText:
     repair: bool = False  # offer to run Repair
 
 
+STEP_NAMES = {  # the helper's Cleanup Step names
+    "unused_packages": _("Unused packages"),
+    "leftover_config": _("Leftover configuration"),
+    "package_cache": _("Package cache"),
+    "unused_runtimes": _("Unused runtimes"),
+}
+
+
+def freed_text(space_freed: int) -> str:
+    """Measured space freed. A negative figure (the disk filled up meanwhile) is not shown as such."""
+    if space_freed < 0:
+        return _("less than 0.1 MB freed")
+    return _("{size} freed").format(size=GLib.format_size(space_freed)) if space_freed else _("no space freed")
+
+
+def step_name(name: str) -> str:
+    return STEP_NAMES.get(name, name)
+
+
+def step_line(step: StepResult) -> str:
+    """One Cleanup Step in the summary: what it cleaned and what that freed, or why it did not run."""
+    label = step_name(step.name)
+    if step.outcome == "skipped":
+        return _("{step}: skipped. {reason}").format(step=label, reason=step.reason)
+    if step.outcome == "failed":
+        return _("{step}: failed. {reason}").format(step=label, reason=step.reason)
+    if not step.cleaned:
+        return _("{step}: nothing to clean").format(step=label)
+    # ponytail: a long list (a package cache) is counted, not listed.
+    cleaned = ", ".join(step.cleaned) if len(step.cleaned) <= 5 else _("{n} items").format(n=len(step.cleaned))
+    return _("{step}: {cleaned} ({freed})").format(
+        step=label, cleaned=cleaned, freed=freed_text(step.space_freed))
+
+
 def phase_text(phase: str) -> str:
     return {
         "changing": _("Removing software…"),
         "verifying": _("Checking that it is gone…"),
+        "cleaning": _("Cleaning up…"),
     }.get(phase, _("Checking that nothing has changed…"))
 
 
@@ -38,15 +74,18 @@ def result_text(outcome: Outcome) -> ResultText:
     if kind is OutcomeKind.DONE:
         n = len(outcome.removed)
         # ponytail: no ngettext until translations start.
-        removed = _("1 item was removed.") if n == 1 else _("{n} items were removed.").format(n=n)
+        names = ", ".join(outcome.removed)
+        removed = (_("1 item was removed ({names}).") if n == 1
+                   else _("{n} items were removed ({names}).")).format(n=n, names=names)
         freed = (_("{size} was freed.").format(size=GLib.format_size(outcome.space_freed))
                  if outcome.space_freed > 0 else _("No space was freed."))
-        text = f"{removed} {freed}"
+        # The Removal is done whatever its Cleanup Steps did; each step says what it did.
+        lines = [f"{removed} {freed}", *(step_line(s) for s in outcome.steps)]
         if outcome.trashed:
-            text += " " + _("Leftover User Data: moved to Trash; empty Trash to free it.")
+            lines.append(_("Leftover User Data: moved to Trash; empty Trash to free it."))
         if outcome.trash_failed:
-            text += " " + _("Could not move to Trash: {paths}.").format(paths=", ".join(outcome.trash_failed))
-        return ResultText(_("Removed"), text)
+            lines.append(_("Could not move to Trash: {paths}.").format(paths=", ".join(outcome.trash_failed)))
+        return ResultText(_("Removed"), "\n".join(lines))
     if kind in (OutcomeKind.DISMISSED, OutcomeKind.NOT_AUTHORIZED, OutcomeKind.UNAVAILABLE):
         return ResultText(_("Nothing changed"), outcome.message)
     if kind is OutcomeKind.CHANGED:

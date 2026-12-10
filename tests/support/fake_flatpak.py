@@ -109,27 +109,23 @@ class FakeInstallation:
 
 class FakeTransaction:
     """Shaped like Flatpak.Transaction for uninstalls. `ready` is asked before anything
-    changes; then the refs go (with include-unused, the ones nothing uses afterwards too).
+    changes; then the refs go, in the order they were added.
 
     Set `fail_on` to a ref to make removing it fail, as libflatpak would.
     """
 
     def __init__(self, installation, on_run=None, fail_on=None):
         self._inst, self._handlers, self._on_run = installation, {}, on_run
-        self._refs, self._unused, self.fail_on = [], False, fail_on
+        self._refs, self.fail_on = [], fail_on
         self.operations = []
 
     def set_no_interaction(self, value): pass
-    def set_include_unused_uninstall_ops(self, value): self._unused = value
     def connect(self, signal, handler): self._handlers[signal] = handler
     def get_operations(self): return self.operations
     def add_uninstall(self, ref): self._refs.append(ref)
 
     def run(self, cancellable=None):
         refs = list(self._refs)
-        if self._unused:
-            options = GLib.Variant("a{sv}", {"exclude-refs": GLib.Variant("as", refs)})
-            refs += [r.format_ref() for r in self._inst.list_unused_refs_with_options(None, None, options)]
         self.operations = [FakeOperation(r) for r in refs]
         if not self._handlers["ready"](self):
             raise GLib.Error("Transaction aborted")

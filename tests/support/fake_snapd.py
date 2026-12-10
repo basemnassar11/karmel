@@ -1,8 +1,13 @@
-"""A fake snapd: serves the read-only REST API on a real Unix socket in a temp dir."""
+"""A fake snapd on a real Unix socket in a temp dir: the read API, plus the POSTs a Removal sends.
+
+Tests never talk to the real snapd. A POST that removes a snap (or one revision) changes
+this fake's state and starts an async change that the caller polls; see FakeSnapd.post.
+"""
 
 from __future__ import annotations
 
 import json
+import re
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler
@@ -13,6 +18,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         route, _, query = self.path.partition("?")
         fake = self.server.fake
+        if match := re.fullmatch(r"/v2/changes/(\w+)", route):
+            return self._send(fake.change(match.group(1)))
         results = dict(fake.routes)
         if "select=all" in query.split("&"):  # every revision, not just the active ones
             results["/v2/snaps"] = fake.snaps + fake.old_revisions
@@ -20,6 +27,13 @@ class _Handler(BaseHTTPRequestHandler):
             body = {"type": "sync", "status-code": 200, "status": "OK", "result": results[route]}
         else:
             body = {"type": "error", "status-code": 404, "result": {"message": "not found"}}
+        self._send(body)
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self._send(self.server.fake.post(self.path.partition("?")[0], request))
+
+    def _send(self, body):
         data = json.dumps(body).encode()
         self.send_response(body["status-code"])
         self.send_header("Content-Type", "application/json")
@@ -49,6 +63,15 @@ class FakeSnapd:
         self.established: list[dict] = []
         self.routes: dict = {}
         self._server = None
+        # What POSTs did, for tests to assert on.
+        self.posts: list[tuple[str, dict]] = []  # (route, JSON body) of every POST received
+        self.snapshots: list[str] = []  # snaps snapd took a backup snapshot of when removing them
+        self.changes: dict[str, dict] = {}
+        # Behaviour a test can switch on.
+        self.polls_until_done = 1  # polls of a change that answer "Doing" before it is Done
+        self.busy = False  # another change is running: every POST is refused as a conflict
+        self.fail = None  # fail(route, body) -> message: the change ends in Error, nothing changes
+        self.ignores_removal = False  # the change says Done but nothing was removed
 
     def add_snap(self, name, *, type="app", launcher=False, validation="verified",
                  confinement="strict", channel="latest/stable", devmode=False,
@@ -84,6 +107,50 @@ class FakeSnapd:
             "interface": interface,
         })
 
+    def post(self, route, body):
+        """snapd's POST /v2/snaps/<name> {"action": "remove", "purge"?, "revision"?}: async."""
+        self.posts.append((route, body))
+        name = route.removeprefix("/v2/snaps/")
+        if self.busy:
+            return _error(409, "snap-change-conflict", f'snap "{name}" has a change in progress')
+        active = next((s for s in self.snaps if s["name"] == name), None)
+        if active is None:
+            return _error(404, "snap-not-found", "snap not installed")
+        if body.get("action") != "remove":
+            return _error(400, "bad-request", "unsupported action")
+        revision = body.get("revision")
+        old = [s for s in self.old_revisions if s["name"] == name and s["revision"] == revision]
+        if revision is not None and not old:  # the active revision, or none at all
+            return _error(400, "bad-request", f'cannot remove active revision {revision} of snap "{name}"')
+        message = self.fail(route, body) if self.fail else None
+        if not message and not self.ignores_removal:
+            if revision is None:
+                self.snaps.remove(active)
+                self.old_revisions[:] = [s for s in self.old_revisions if s["name"] != name]
+                if not body.get("purge"):
+                    self.snapshots.append(name)  # snapd's automatic backup
+            else:
+                self.old_revisions.remove(old[0])
+        change_id = str(len(self.changes) + 1)
+        self.changes[change_id] = {"left": self.polls_until_done, "err": message}
+        return {"type": "async", "status-code": 202, "status": "Accepted", "change": change_id,
+                "result": None}
+
+    def change(self, change_id):
+        """GET /v2/changes/<id>: "Doing" for polls_until_done polls, then Done (or Error)."""
+        change = self.changes.get(change_id)
+        if change is None:
+            return _error(404, "not-found", "cannot find change")
+        change["left"] -= 1
+        ready = change["left"] < 0
+        status = ("Error" if change["err"] else "Done") if ready else "Doing"
+        result = {"id": change_id, "kind": "remove-snap", "status": status, "ready": ready,
+                  "tasks": [{"id": "1", "status": status,
+                             "progress": {"done": int(ready), "total": 1}}]}
+        if ready and change["err"]:
+            result["err"] = change["err"]
+        return {"type": "sync", "status-code": 200, "status": "OK", "result": result}
+
     def start(self):
         if self._server:  # already serving
             return self
@@ -97,3 +164,7 @@ class FakeSnapd:
         if self._server:
             self._server.shutdown()
             self._server.server_close()
+
+
+def _error(code, kind, message):
+    return {"type": "error", "status-code": code, "result": {"message": message, "kind": kind}}

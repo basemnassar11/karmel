@@ -47,14 +47,14 @@ class Machine:
         spec = self.state()["installations"][int(per_user)]["refs"]
         return sorted(f"{r['kind']}/{r['name']}/x86_64/{r['branch']}" for r in spec)
 
-    def plan(self, name, per_user=False, user_data=()):
+    def plan(self, name, per_user=False, user_data=(), steps=None):
         """The plan the window would send: made from a real Preview over the same fake state."""
         installations, transactions = state_providers(self.file)
         backend = FlatpakBackend(installations, transactions)
         item = next(i for i in backend.list_items() if i.name == name and i.flatpak.per_user == per_user)
         preview = plan_removal(backend, item, RemovalMode.REMOVE, machine=MachineFacts(),
                                inventory=backend.list_items())
-        return plan_from_preview(preview, user_data)
+        return plan_from_preview(preview, user_data, steps)
 
     def run(self, plan, home=None, **kw):
         env = {"KARMEL_HELPER_TEST_FLATPAK": str(self.file), **kw.pop("env", {})}
@@ -75,7 +75,9 @@ def test_a_system_app_and_its_unused_runtime_are_removed_in_the_root_helper(mach
     result = machine.run(machine.plan("a.Sys"))
 
     assert result.code == Exit.OK and result.result["status"] == "done"
-    assert sorted(result.result["removed"]) == ["a.Sys", "org.gnome.Platform"]
+    assert result.result["removed"] == ["a.Sys"]
+    assert [(s["name"], s["outcome"], s["cleaned"]) for s in result.result["steps"]] == [
+        ("unused_runtimes", "done", ["org.gnome.Platform"])]
     assert machine.refs(False) == ["app/a.Shared/x86_64/stable", f"runtime/{PLATFORM}/x86_64/24.08"]
     assert machine.refs(True) == ["app/a.Usr/x86_64/stable", f"runtime/{PLATFORM}/x86_64/24.08"]  # untouched
     log = machine.state()["log"]
@@ -87,7 +89,8 @@ def test_a_user_app_is_removed_by_the_child_that_dropped_to_the_user(machine, us
     result = machine.run(machine.plan("a.Usr", per_user=True), home=user_home)
 
     assert result.code == Exit.OK and result.result["status"] == "done"
-    assert sorted(result.result["removed"]) == ["a.Usr", PLATFORM]
+    assert result.result["removed"] == ["a.Usr"]
+    assert [(s["name"], s["cleaned"]) for s in result.result["steps"]] == [("unused_runtimes", [PLATFORM])]
     assert machine.refs(True) == []
     assert len(machine.refs(False)) == 4  # the system installation is untouched
     log = machine.state()["log"]
@@ -153,18 +156,42 @@ def test_a_system_change_since_the_preview_changes_nothing(machine):
     assert "log" not in machine.state()
 
 
-def test_a_removal_that_stops_part_way_says_what_is_left_and_is_interrupted(machine):
+def test_a_cleanup_step_that_fails_leaves_the_removal_done_and_says_why(machine):
     state = machine.state()
     state["fail_on"] = "runtime/org.gnome.Platform/x86_64/24.08"
     machine.file.write_text(json.dumps(state))
 
     result = machine.run(machine.plan("a.Sys"))
 
-    assert result.code == Exit.INTERRUPTED and result.result["status"] == "interrupted"
-    assert "Partly removed. Still installed: org.gnome.Platform." in result.result["state"]
+    assert result.code == Exit.OK and result.result["status"] == "done"
+    (step,) = result.result["steps"]
+    assert step["name"] == "unused_runtimes" and step["outcome"] == "failed" and "Could not remove" in step["reason"]
+    assert "app/a.Sys/x86_64/stable" not in machine.refs(False)
     (entry,) = read_history(machine.root / "var/lib/karmel/history.jsonl")
     assert [(s.name, s.outcome) for s in entry.steps] == [("remove", "done"), ("unused_runtimes", "failed")]
-    assert entry.status == "interrupted"
+    assert entry.status == "done"
+
+
+def test_an_unticked_cleanup_step_leaves_the_runtimes_installed(machine):
+    result = machine.run(machine.plan("a.Sys", steps=[]))
+
+    assert result.code == Exit.OK and result.result["steps"] == []
+    assert machine.refs(False) == ["app/a.Shared/x86_64/stable", f"runtime/{PLATFORM}/x86_64/24.08",
+                                   "runtime/org.gnome.Platform/x86_64/24.08"]
+
+
+def test_a_removal_that_fails_says_the_app_is_still_installed(machine):
+    state = machine.state()
+    state["fail_on"] = "app/a.Sys/x86_64/stable"
+    machine.file.write_text(json.dumps(state))
+
+    result = machine.run(machine.plan("a.Sys"))
+
+    assert result.code == Exit.FAILED and result.result["status"] == "failed"
+    assert result.result["state"] == "a.Sys is still installed."
+    assert len(machine.refs(False)) == 4  # and no cleanup was attempted
+    (entry,) = read_history(machine.root / "var/lib/karmel/history.jsonl")
+    assert entry.status == "failed" and [(s.name, s.outcome) for s in entry.steps] == [("remove", "failed")]
 
 
 def test_the_history_records_a_flatpak_removal(machine):

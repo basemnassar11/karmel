@@ -1,5 +1,5 @@
 """A Flatpak Removal inside the helper (ADR 0001): look again, check, uninstall through
-libflatpak, verify.
+libflatpak, verify, then the ticked "unused runtimes" Cleanup Step.
 
 The system installation is changed here, as root. A per-user installation is only ever
 touched by a child that has dropped to the invoking user (privdrop.run_as_user), never as
@@ -14,19 +14,18 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
-from karmel.backends.flatpak import (
-    FlatpakBackend, FlatpakFailed, PreviewChanged, load_installations,
-)
+from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_installations
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.helper.channel import Channel
-from karmel.helper.main import UserSide, _cancelled, _finish, _step, _trash_user_data
-from karmel.helper.protocol import Exit, Plan, PlanRejected
+from karmel.helper.main import TRASH_NOTE, UserSide, _cancelled, _finish, _step, _trash_user_data
+from karmel.helper.protocol import FLATPAK_STEPS, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryWriter
 from karmel.machine_facts import read_machine_facts
 
 TEST_FLATPAK_VAR = "KARMEL_HELPER_TEST_FLATPAK"  # test mode only: a fake libflatpak's state file
+UNUSED_STEP = FLATPAK_STEPS[0]  # "unused_runtimes"
 CHANGED = "The system changed since the Preview. Nothing was changed."
 SYSTEM_INSTALLATION = Path("/var/lib/flatpak")
 
@@ -50,7 +49,7 @@ def remove_flatpak(plan: Plan, channel: Channel, history: HistoryWriter, user: U
 
         if not plan.per_user:
             return work()
-        from karmel.helper.privdrop import run_as_user  # as _trash_user_data's: the one way to act as the user
+        from karmel.helper.privdrop import run_as_user  # the one way to act as the user
 
         return run_as_user(user.uid, user.home, work, _child_env(user))
 
@@ -76,26 +75,25 @@ def remove_flatpak(plan: Plan, channel: Channel, history: HistoryWriter, user: U
         history.finish("interrupted", reason)
         return _finish(channel, Exit.INTERRUPTED, "interrupted", reason)
     if done["status"] in ("refused", "changed"):  # the system moved between the check and the change
-        history.finish("failed", done["message"] if done["status"] == "refused" else CHANGED)
+        history.finish("failed", CHANGED)
         return _finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
 
-    gone, freed = done["removed_refs"], done["space_freed"]
     channel.emit("phase", phase="verifying", cancellable=False)
-    _step(channel, history, "remove", "done" if ref in gone else "failed", freed if ref in gone else 0)
-    if ref in gone and done["unused_refs"]:
-        _step(channel, history, "unused_runtimes",
-              "done" if set(done["unused_refs"]) <= set(gone) else "failed")
     if done["status"] == "failed":
-        status, code = ("interrupted", Exit.INTERRUPTED) if gone else ("failed", Exit.FAILED)
         reason = f"The removal did not finish: {done['message']}"
-        history.finish(status, f"{reason} {done['state']}", freed)
-        return _finish(channel, code, status, reason, state=done["state"])
-
+        _step(channel, history, "remove", "failed")
+        history.finish("failed", f"{reason} {done['state']}")
+        return _finish(channel, Exit.FAILED, "failed", reason, state=done["state"])
+    _step(channel, history, "remove", "done", done["space_freed"])
+    steps = [StepResult.from_dict(d) for d in done["steps"]]
+    for result in steps:  # the Removal is done whatever its Cleanup Steps did
+        _step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
     trashed, failed = _trash_user_data(user_data, user, channel, history)
-    history.finish("done", space_freed=freed)
-    return _finish(channel, Exit.OK, "done", "Removed.", removed=sorted(r.split("/")[1] for r in gone),
-                   space_freed=freed, trashed=trashed, user_data_failed=failed,
-                   trash_note="moved to Trash; empty Trash to free it" if trashed else "")
+    total = max(done["space_freed"] + sum(r.space_freed for r in steps), 0)
+    history.finish("done", space_freed=total)
+    return _finish(channel, Exit.OK, "done", "Removed.", removed=[app_id], marked_explicit=[],
+                   space_freed=total, steps=[r.to_dict() for r in steps], trashed=trashed,
+                   user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
 
 
 def _do(plan: Plan, installations, transactions, machine, remove: bool, measured: Path) -> dict:
@@ -111,43 +109,52 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
     if sim.in_use_by:  # also libflatpak's own guard, but name the apps before anything is tried
         users = ", ".join(sorted(i.name for i in sim.in_use_by))
         return {"status": "refused", "message": f"{item.name} is still used by {users}."}
-    if hits := protected.check((item, *sim.unused_refs), machine):
-        names = ", ".join(h.item.name for h in hits)
-        return {"status": "refused", "message": f"This would remove something the computer needs: {names}."}
+    if protected.check((item,), machine):
+        return {"status": "refused", "message": f"This would remove something the computer needs: {item.name}."}
     if fingerprint(item, plan.mode, sim) != plan.fingerprint:
         return {"status": "changed", "message": CHANGED}
     if not remove:
         return {"status": "ok"}
 
-    unused = [i.flatpak.ref for i in sim.unused_refs]
-    free_before = shutil.disk_usage(measured if measured.exists() else "/").free
+    free_before = _free(measured)
     message = ""
     try:
         backend.execute(item)
     except PreviewChanged:  # libflatpak planned more than the Preview showed; it removed nothing
         return {"status": "changed", "message": CHANGED}
-    except FlatpakFailed as error:
+    except Exception as error:  # FlatpakFailed, or a GLib.Error from outside the transaction
         message = str(error)
-    except Exception as error:  # a GLib.Error from outside the transaction, say
-        message = str(error)
-    left = backend.still_installed([ref, *unused], plan.per_user)  # truth from a fresh read
-    gone = [r for r in (ref, *unused) if r not in left]
-    if not message and ref in left:
-        message = "The removal finished but the Flatpak is still installed."
-    freed = max(shutil.disk_usage(measured if measured.exists() else "/").free - free_before, 0)
-    return {"status": "failed" if message else "done", "message": message, "removed_refs": gone,
-            "unused_refs": unused, "space_freed": freed, "state": _state(ref, unused, gone)}
+    if backend.still_installed([ref], plan.per_user):  # success only once libflatpak no longer lists it
+        message = message or "The removal finished but the Flatpak is still installed."
+        return {"status": "failed", "message": message, "state": f"{item.name} is still installed."}
+    freed = max(_free(measured) - free_before, 0)
+    steps = [_unused_runtimes(backend, plan, sim, machine, measured).to_dict()] if UNUSED_STEP in plan.steps else []
+    return {"status": "done", "space_freed": freed, "steps": steps}
 
 
-def _state(ref: str, unused: list[str], gone: list[str]) -> str:
-    """Where the installation stands after a failure, in plain words."""
-    everything = [ref, *unused]
-    if not gone:
-        return "Nothing was removed."
-    if len(gone) == len(everything):
-        return "Everything was removed."
-    names = ", ".join(r.split("/")[1] for r in everything if r not in gone)
-    return f"Partly removed. Still installed: {names}."
+def _unused_runtimes(backend: FlatpakBackend, plan: Plan, sim, machine, measured: Path) -> StepResult:
+    """The Cleanup Step: uninstall the runtimes and extensions the Preview showed, and only those
+    that are still unused now that the item is gone, in the installation it was in."""
+    try:
+        unused = backend.unused_now(plan.per_user)
+        items = [i for i in sim.unused_refs if i.flatpak.ref in unused]
+        if hits := protected.check(items, machine):
+            return StepResult(UNUSED_STEP, "skipped", reason=(
+                "It would remove something the computer needs: " + ", ".join(h.item.name for h in hits) + "."))
+        if not items:
+            return StepResult(UNUSED_STEP, "done")
+        refs = [i.flatpak.ref for i in items]
+        free_before = _free(measured)
+        backend.uninstall(refs, plan.per_user)
+        if left := backend.still_installed(refs, plan.per_user):
+            raise RuntimeError(f"Still there afterwards: {', '.join(sorted(left))}.")
+        return StepResult(UNUSED_STEP, "done", _free(measured) - free_before, cleaned=tuple(i.name for i in items))
+    except Exception as error:  # any failure is this step's, reported with its reason
+        return StepResult(UNUSED_STEP, "failed", reason=str(error))
+
+
+def _free(measured: Path) -> int:
+    return shutil.disk_usage(measured if measured.exists() else "/").free
 
 
 def _libflatpak(plan: Plan, test_root: Path | None, environ: Mapping[str, str]):
@@ -155,7 +162,10 @@ def _libflatpak(plan: Plan, test_root: Path | None, environ: Mapping[str, str]):
     root helper never looks at a user installation and the user's child never at the system one.
     Both are called where the work runs, after the child has set its environment."""
     transactions = None
-    provide = lambda: load_installations(system=not plan.per_user, user=plan.per_user)  # noqa: E731
+
+    def provide():
+        return load_installations(system=not plan.per_user, user=plan.per_user)
+
     if test_root and TEST_FLATPAK_VAR in environ:  # test mode never runs as root
         from tests.support.fake_flatpak import state_providers
 

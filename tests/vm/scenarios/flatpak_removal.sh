@@ -99,7 +99,8 @@ not_owned=$(find "$USER_HOME" ! -user "$USER_NAME")
 python3 - "$WORK/events" <<'PY' || fail "the result line does not describe the removal"
 import json, sys
 result = [json.loads(l) for l in open(sys.argv[1]) if l.strip()][-1]
-assert sorted(result["removed"]) == ["org.karmel.VmRuntime", "org.karmel.VmUserApp"], result
+assert result["removed"] == ["org.karmel.VmUserApp"], result
+assert [(s["name"], s["outcome"], s["cleaned"]) for s in result["steps"]] == [("unused_runtimes", "done", ["org.karmel.VmRuntime"])], result
 assert result["trash_note"] == "moved to Trash; empty Trash to free it", result
 PY
 

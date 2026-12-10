@@ -28,8 +28,9 @@ build_deb() {
     dpkg-deb --build "$dir" "$WORK/$name.deb" >/dev/null
 }
 
-# make_plan NAME [MODE [USER_DATA_FOLDER...]]: confirm the Preview of removing NAME as the test
-# user (MODE is remove or remove_completely), ticking the given Leftover User Data folders.
+# make_plan NAME [MODE [ARG ...]]: confirm the Preview of removing NAME as the test user (MODE is
+# remove or remove_completely). Each ARG ticks something: a Leftover User Data folder (starts
+# with /) or a Cleanup Step by its helper name (see make_plan.py).
 # Writes $WORK/plan.json; prints the Orphaned Dependencies the Preview listed.
 make_plan() {
     runuser -u karmel-test -- env PYTHONPATH=/usr/lib/karmel PYTHONDONTWRITEBYTECODE=1 \
@@ -49,6 +50,11 @@ run_helper() {
     HELPER_EXIT=0
     runuser -u karmel-test -- pkexec --disable-internal-agent "$HELPER" "${1:-remove}" \
         < "$WORK/plan.json" > "$WORK/events" || HELPER_EXIT=$?
+}
+
+# step_outcomes: "name:outcome" for each Cleanup Step in the helper's final result line.
+step_outcomes() {
+    python3 -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1]) if l.strip()][-1]; print(*("%s:%s" % (s["name"], s["outcome"]) for s in r.get("steps", [])))' "$WORK/events"
 }
 
 # last_event_status: the "status" of the helper's final result line.

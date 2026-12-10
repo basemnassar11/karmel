@@ -1,5 +1,6 @@
 import pytest
 
+from karmel.helper.protocol import StepResult
 from karmel.launcher import Outcome, OutcomeKind
 from karmel.ui.operation_text import CANCEL_BLOCKED_REASON, cancel_state, phase_text, result_text
 
@@ -17,13 +18,13 @@ def test_success_names_what_went_and_the_space_measured():
     text = result_text(Outcome(OutcomeKind.DONE, space_freed=2048, removed=("app", "lib")))
 
     assert text.title == "Removed"
-    assert text.description == "2 items were removed. 2.0 kB was freed."
+    assert text.description == "2 items were removed (app, lib). 2.0\u00a0kB was freed."
 
 
 def test_a_single_item_is_not_pluralised():
     text = result_text(Outcome(OutcomeKind.DONE, space_freed=0, removed=("app",)))
 
-    assert text.description == "1 item was removed. No space was freed."
+    assert text.description == "1 item was removed (app). No space was freed."
 
 
 def test_a_changed_system_asks_for_a_fresh_preview():
