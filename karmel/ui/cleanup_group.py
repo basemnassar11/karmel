@@ -18,9 +18,17 @@ def build_cleanup_group(steps: Sequence[CleanupStep], ticks: dict[CleanupKind, b
     group = Adw.PreferencesGroup(title=CLEANUP_HEADING)
     for step in steps:
         title, subtitle = cleanup_step_text(step)
-        row = Adw.ExpanderRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
-        check = Gtk.CheckButton(active=step.ticked and ticks.get(step.kind, True),
-                                sensitive=not step.skipped, valign=Gtk.Align.CENTER)
+        has_entries = bool(step.entries)
+        row = Adw.ExpanderRow(
+            title=GLib.markup_escape_text(title),
+            subtitle=GLib.markup_escape_text(subtitle),
+            enable_expansion=has_entries,
+        )
+        check = Gtk.CheckButton(
+            active=has_entries and step.ticked and ticks.get(step.kind, True),
+            sensitive=has_entries and not step.skipped,
+            valign=Gtk.Align.CENTER,
+        )
 
         def toggled(c, kind=step.kind):
             ticks[kind] = c.get_active()

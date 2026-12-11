@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
 from karmel.core.browse import SortKey
-from karmel.core.model import InstalledItem, Source
-from karmel.ui.details_text import details, sort_label
+from karmel.core.model import FileFacts, InstalledItem, Source
+from karmel.ui.details_text import details, overview_facts, sort_label
 
 
 def item(**kw):
@@ -40,3 +41,16 @@ def test_unknown_date_and_dependency_are_stated():
 
 def test_sort_options_use_the_same_date_label():
     assert [sort_label(k) for k in SortKey] == ["Name", "Size", "Installed or updated"]
+
+
+def test_overview_facts_shows_not_versioned_and_shortened_location():
+    home = Path("/home/tester")
+    manual = item(
+        name="antigravity", version="", source=Source.MANUAL,
+        file_facts=FileFacts("/home/tester/.local/share/applications/antigravity.desktop", "tester"),
+    )
+    facts = dict(overview_facts(manual, home=home))
+
+    assert facts["Version"] == "Not versioned"
+    assert facts["Location"] == "~/.local/share/applications/antigravity.desktop"
+    assert facts["Source"] == "Manual Install · Explicitly installed"

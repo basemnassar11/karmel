@@ -1,5 +1,10 @@
-from karmel.core.model import AptRepo, InstalledItem, Source
-from karmel.ui.row_text import TRUST_NOTE, describe, details
+from pathlib import Path
+
+from karmel.core.model import AptRepo, FileFacts, InstalledItem, Source
+from karmel.core.trust import TrustLevel
+from karmel.ui.row_text import (
+    TRUST_NOTE, count_summary, describe, details, item_fallback_icon, location_cue, trust_icon,
+)
 
 
 UBUNTU_MAIN = AptRepo("Ubuntu", "noble", "main", "archive.ubuntu.com", True)
@@ -61,3 +66,35 @@ def test_row_marks_a_flatpak_as_system_or_user_installation():
 
     assert "User installation" in describe(flatpak(True)).subtitle
     assert "System installation" in describe(flatpak(False)).subtitle
+
+
+def test_manual_install_omits_empty_version_and_distinguishes_folder_from_launcher():
+    home = Path("/home/tester")
+    opt_item = item(
+        name="antigravity", version="", source=Source.MANUAL,
+        file_facts=FileFacts("/opt/antigravity", "root"),
+    )
+    launcher_item = item(
+        name="antigravity", version="", source=Source.MANUAL,
+        file_facts=FileFacts("/home/tester/.local/share/applications/antigravity.desktop", "tester"),
+    )
+
+    opt_row = describe(opt_item, home=home)
+    launcher_row = describe(launcher_item, home=home)
+
+    assert not opt_row.subtitle.startswith(" ·")
+    assert "/opt/antigravity" in opt_row.subtitle
+    assert "Desktop launcher" in launcher_row.subtitle
+    assert "~/.local/share/applications/antigravity.desktop" in launcher_row.subtitle
+    assert item_fallback_icon(opt_item) == "folder"
+    assert item_fallback_icon(launcher_item) == "application-x-desktop"
+    assert location_cue(item()) == ""
+
+
+def test_trust_icons_avoid_red_low_shield_and_count_summary_formats_cleanly():
+    assert trust_icon(TrustLevel.TRUSTED) == "security-high-symbolic"
+    assert trust_icon(TrustLevel.UNVERIFIED) == "dialog-question-symbolic"
+    assert count_summary(5, 5, show_system=False) == "5 applications"
+    assert count_summary(3, 10, show_system=False) == "3 of 10 applications"
+    assert count_summary(12, 12, show_system=True) == "12 items"
+    assert count_summary(0, 0, show_system=False) == "No installed items"

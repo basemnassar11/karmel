@@ -20,6 +20,10 @@ from karmel.ui.cleanup_group import build_cleanup_group
 from karmel.ui.cleanup_text import (
     cleanup_confirm_text, cleanup_phase_text, cleanup_result_text, cleanup_space_text, ticked_steps,
 )
+from karmel.ui.dialog_pages import (
+    build_confirm_bar, build_operating_page, build_outcome_page, build_working_page,
+    outcome_icon_name, set_confirm_state,
+)
 from karmel.ui.operation_text import cancel_state
 from karmel.ui.operation_worker import OperationWorker
 
@@ -27,7 +31,7 @@ from karmel.ui.operation_worker import OperationWorker
 class CleanupDialog(Adw.Dialog):
     def __init__(self, backends: dict[Source, SourceBackend], launcher: Launcher | None = None,
                  on_cleaned: Callable[[], None] = lambda: None):
-        super().__init__(title=_("Clean up system"), content_width=480, content_height=560)
+        super().__init__(title=_("Clean up system"), content_width=500, content_height=560)
         self._backends = backends
         self._launcher = launcher or Launcher()
         self._on_cleaned = on_cleaned  # the list may be stale afterwards
@@ -35,70 +39,47 @@ class CleanupDialog(Adw.Dialog):
         self._ticks: dict[CleanupKind, bool] = {}  # the user's changes to "every step ticked"
         self._operation: OperationWorker | None = None
         self._shown: list[Adw.PreferencesGroup] = []
+        self._outcome_next = "close"
 
         self._stack = Gtk.Stack()
-        self._stack.add_named(self._build_working_page(), "working")
+        working_page, _bar = build_working_page(_("Working out what can be cleaned up…"))
+        self._stack.add_named(working_page, "working")
         self._stack.add_named(self._build_result_page(), "result")
-        self._stack.add_named(self._build_operating_page(), "operating")
-        self._stack.add_named(self._build_outcome_page(), "outcome")
 
-        view = Adw.ToolbarView()
-        view.add_top_bar(Adw.HeaderBar())
+        self._op = build_operating_page(cleanup_phase_text("preparing"), self._cancel_operation)
+        self._stack.add_named(self._op.page, "operating")
+
+        self._outcome, self._outcome_button = build_outcome_page(self._on_outcome_button)
+        self._stack.add_named(self._outcome, "outcome")
+
+        self._confirm_bar, self._confirm, self._reason = build_confirm_bar(
+            _("Clean up system"), self._start_operation, destructive=False,
+        )
+
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title=_("Clean up system")))
+
+        view = Adw.ToolbarView(bottom_bar_style=Adw.ToolbarStyle.RAISED)
+        view.add_top_bar(header)
         view.set_content(self._stack)
-        view.add_bottom_bar(self._build_confirm_bar())
+        view.add_bottom_bar(self._confirm_bar)
         self.set_child(view)
         self._replan()
 
     # -- pages ------------------------------------------------------------
 
-    def _build_working_page(self) -> Gtk.Widget:
-        spinner = Gtk.Spinner(spinning=True, width_request=32, height_request=32)
-        label = Gtk.Label(label=_("Working out what can be cleaned up…"))
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, valign=Gtk.Align.CENTER)
-        box.append(spinner)
-        box.append(label)
-        return box
-
     def _build_result_page(self) -> Gtk.Widget:
-        self._space = Gtk.Label(margin_top=12, margin_bottom=6)
+        self._space = Gtk.Label(
+            wrap=True, justify=Gtk.Justification.CENTER,
+            margin_top=12, margin_bottom=10, margin_start=12, margin_end=12,
+        )
         self._space.add_css_class("dim-label")
-        self._groups = Adw.PreferencesPage()
+        self._space.add_css_class("caption")
+        self._groups = Adw.PreferencesPage(vexpand=True)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.append(self._space)
-        box.append(Gtk.ScrolledWindow(child=self._groups, vexpand=True))
-        return box
-
-    def _build_operating_page(self) -> Gtk.Widget:
-        self._op_label = Gtk.Label(label=cleanup_phase_text("preparing"))
-        self._op_progress = Gtk.ProgressBar()
-        self._op_cancel = Gtk.Button(label=_("Cancel"), halign=Gtk.Align.CENTER)
-        self._op_cancel.connect("clicked", lambda _b: self._operation and self._operation.cancel())
-        self._op_reason = Gtk.Label()
-        self._op_reason.add_css_class("dim-label")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER,
-                      margin_start=36, margin_end=36)
-        for widget in (self._op_label, self._op_progress, self._op_cancel, self._op_reason):
-            box.append(widget)
-        return box
-
-    def _build_outcome_page(self) -> Gtk.Widget:
-        self._outcome = Adw.StatusPage()
-        self._outcome_button = Gtk.Button(halign=Gtk.Align.CENTER)
-        self._outcome_button.add_css_class("suggested-action")
-        self._outcome_button.connect("clicked", lambda _b: self._on_outcome_button())
-        self._outcome.set_child(self._outcome_button)
-        return self._outcome
-
-    def _build_confirm_bar(self) -> Gtk.Widget:
-        self._confirm = Gtk.Button(label=_("Clean up system"), sensitive=False)
-        self._confirm.add_css_class("suggested-action")
-        self._confirm.connect("clicked", lambda _b: self._start_operation())
-        self._reason = Gtk.Label()
-        self._reason.add_css_class("dim-label")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12,
-                      margin_start=12, margin_end=12)
-        box.append(self._confirm)
-        box.append(self._reason)
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        box.append(self._groups)
         return box
 
     # -- planning -----------------------------------------------------------
@@ -106,6 +87,7 @@ class CleanupDialog(Adw.Dialog):
     def _replan(self) -> None:
         self._preview = None
         self._confirm.set_sensitive(False)
+        self._confirm_bar.set_visible(False)
         self._stack.set_visible_child_name("working")
         machine = read_machine_facts()
         backends = self._backends
@@ -126,20 +108,24 @@ class CleanupDialog(Adw.Dialog):
         self._groups.add(group)
         self._shown.append(group)
         self._refresh()
+        self._confirm_bar.set_visible(True)
         self._stack.set_visible_child_name("result")
 
     def _refresh(self) -> None:
         """A tick changes what Confirm says and the estimate, never the Preview itself."""
         confirm = cleanup_confirm_text(self._preview, self._ticks)
-        self._confirm.set_label(confirm.label)
-        self._confirm.set_sensitive(confirm.sensitive)
-        self._reason.set_label(confirm.reason)
+        set_confirm_state(self._confirm, self._reason, confirm.label, confirm.sensitive, confirm.reason)
         self._space.set_label(cleanup_space_text(self._preview, self._ticks))
 
     def _fail(self, error: Exception) -> None:
-        self._show_outcome(_("Could not work out the result"), str(error), "close")
+        self._show_outcome(_("Could not work out the result"), str(error), "close",
+                           icon="dialog-error-symbolic")
 
     # -- running the Operation ---------------------------------------------------
+
+    def _cancel_operation(self) -> None:
+        if self._operation:
+            self._operation.cancel()
 
     def _start_operation(self) -> None:
         """Confirm: send exactly the Preview on screen. pkexec shows the password dialog."""
@@ -147,10 +133,12 @@ class CleanupDialog(Adw.Dialog):
         if preview is None or not cleanup_confirm_text(preview, self._ticks).sensitive:
             return
         self.set_can_close(False)  # closing now could hide a half-finished cleanup
-        self._op_label.set_label(_("Waiting for administrator approval…"))
-        self._op_cancel.set_sensitive(False)  # the password dialog has its own Cancel
-        self._op_reason.set_label("")
-        self._op_progress.set_fraction(0)
+        self._confirm_bar.set_visible(False)
+        self._op.label.set_label(_("Waiting for administrator approval…"))
+        self._op.cancel.set_sensitive(False)  # the password dialog has its own Cancel
+        self._op.reason.set_label("")
+        self._op.reason.set_visible(False)
+        self._op.progress.set_fraction(0)
         self._stack.set_visible_child_name("operating")
         self._operation = OperationWorker(
             self._launcher, plan_from_cleanup(preview, ticked_steps(preview, self._ticks)),
@@ -159,23 +147,30 @@ class CleanupDialog(Adw.Dialog):
 
     def _on_operation_event(self, event: dict) -> None:
         if event["event"] == "phase":
-            self._op_label.set_label(cleanup_phase_text(event["phase"]))
+            self._op.label.set_label(cleanup_phase_text(event["phase"]))
             sensitive, reason = cancel_state(bool(event.get("cancellable")))
-            self._op_cancel.set_sensitive(sensitive)
-            self._op_reason.set_label(reason)
+            self._op.cancel.set_sensitive(sensitive)
+            self._op.reason.set_label(reason)
+            self._op.reason.set_visible(bool(reason))
         elif event["event"] == "progress" and event.get("total"):
-            self._op_progress.set_fraction(event["done"] / event["total"])
+            self._op.progress.set_fraction(event["done"] / event["total"])
 
     def _on_operation_done(self, outcome: Outcome) -> None:
         self._operation = None
         self.set_can_close(True)
         text = cleanup_result_text(outcome)
-        self._show_outcome(text.title, text.description,
-                           "replan" if text.replan else "retry" if text.retry else "close")
+        self._show_outcome(
+            text.title, text.description,
+            "replan" if text.replan else "retry" if text.retry else "close",
+            icon=outcome_icon_name(outcome),
+        )
         if outcome.kind is OutcomeKind.DONE:
             self._on_cleaned()
 
-    def _show_outcome(self, title: str, description: str, nxt: str) -> None:
+    def _show_outcome(self, title: str, description: str, nxt: str,
+                      *, icon: str = "dialog-information-symbolic") -> None:
+        self._confirm_bar.set_visible(False)
+        self._outcome.set_icon_name(icon)
         self._outcome.set_title(title)
         self._outcome.set_description(description)
         self._outcome_next = nxt

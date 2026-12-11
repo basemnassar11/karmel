@@ -14,13 +14,17 @@ from karmel.i18n import _
 from karmel.launcher import Launcher, Outcome, OutcomeKind
 from karmel.machine_facts import read_machine_facts
 from karmel.ui.cleanup_group import build_cleanup_group
+from karmel.ui.dialog_pages import (
+    build_confirm_bar, build_operating_page, build_outcome_page, build_working_page,
+    outcome_icon_name, set_confirm_state,
+)
 from karmel.ui.operation_text import cancel_state, phase_text, result_text
-from karmel.ui.operation_worker import OperationWorker
 from karmel.ui.preview_text import (
     DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, confirm_text, file_lines, leftover_text,
     refusal_lines, space_summary,
 )
 from karmel.ui.preview_worker import PreviewWorker
+from karmel.ui.operation_worker import OperationWorker
 
 
 class PreviewDialog(Adw.Dialog):
@@ -30,7 +34,7 @@ class PreviewDialog(Adw.Dialog):
                  on_removed: Callable[[], None] = lambda: None,
                  on_repair: Callable[[], None] = lambda: None,
                  home: Path | None = None, system_root: Path = Path("/")):
-        super().__init__(title=item.name, content_width=480, content_height=560)
+        super().__init__(title=item.name, content_width=500, content_height=580)
         self._launcher = launcher or Launcher()
         self._on_removed = on_removed  # called when something was removed: the list is stale
         self._on_repair = on_repair  # called when the user chooses Run Repair after a broken result
@@ -48,18 +52,37 @@ class PreviewDialog(Adw.Dialog):
         self._keep: set[str] = set()  # unticked Orphaned Dependencies
         self._worker: PreviewWorker | None = None
         self._shown: list[Adw.PreferencesGroup] = []
+        self._outcome_next = "close"
 
         self._stack = Gtk.Stack()
-        self._stack.add_named(self._build_working_page(), "working")
+        working_page, progress = build_working_page(
+            _("Working out what would be removed…"),
+            progress=True,
+            on_cancel=self._cancel_and_close,
+        )
+        assert progress is not None
+        self._progress = progress
+        self._stack.add_named(working_page, "working")
         self._stack.add_named(self._build_result_page(), "result")
         self._stack.add_named(self._build_error_page(), "error")
-        self._stack.add_named(self._build_operating_page(), "operating")
-        self._stack.add_named(self._build_outcome_page(), "outcome")
 
-        view = Adw.ToolbarView()
-        view.add_top_bar(Adw.HeaderBar())
+        self._op = build_operating_page(phase_text("preparing"), self._cancel_operation)
+        self._stack.add_named(self._op.page, "operating")
+
+        self._outcome, self._outcome_button = build_outcome_page(self._on_outcome_button)
+        self._stack.add_named(self._outcome, "outcome")
+
+        self._confirm_bar, self._confirm, self._reason = build_confirm_bar(
+            _("Remove"), self._start_operation, destructive=True,
+        )
+
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title=item.name, subtitle=item.source.label))
+
+        view = Adw.ToolbarView(bottom_bar_style=Adw.ToolbarStyle.RAISED)
+        view.add_top_bar(header)
         view.set_content(self._stack)
-        view.add_bottom_bar(self._build_confirm_bar())
+        view.add_bottom_bar(self._confirm_bar)
         self.set_child(view)
 
         self.connect("closed", lambda _d: self._cancel_worker())
@@ -67,78 +90,52 @@ class PreviewDialog(Adw.Dialog):
 
     # -- pages ------------------------------------------------------------
 
-    def _build_working_page(self) -> Gtk.Widget:
-        self._progress = Gtk.ProgressBar(show_text=True, text=_("Working out what would be removed…"))
-        cancel = Gtk.Button(label=_("Cancel"), halign=Gtk.Align.CENTER)
-        cancel.connect("clicked", lambda _b: self._cancel_and_close())
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, valign=Gtk.Align.CENTER,
-                      margin_start=36, margin_end=36)
-        box.append(self._progress)
-        box.append(cancel)
-        return box
-
     def _build_result_page(self) -> Gtk.Widget:
         # Start/end alignment only, so the layout mirrors in RTL.
         remove = Gtk.ToggleButton(label=_("Remove"), active=True)
         complete = Gtk.ToggleButton(label=_("Remove completely"), group=remove)
         remove.connect("toggled", self._on_mode, RemovalMode.REMOVE)
         complete.connect("toggled", self._on_mode, RemovalMode.REMOVE_COMPLETELY)
-        modes = Gtk.Box(halign=Gtk.Align.CENTER, margin_top=12)
+        modes = Gtk.Box(halign=Gtk.Align.CENTER)
         modes.add_css_class("linked")
         modes.append(remove)
         modes.append(complete)
 
-        self._space = Gtk.Label(margin_top=6, margin_bottom=6)
+        self._space = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
         self._space.add_css_class("dim-label")
-        self._groups = Adw.PreferencesPage()
+        self._space.add_css_class("caption")
+
+        top = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=8,
+            margin_top=12, margin_bottom=10, margin_start=12, margin_end=12,
+        )
+        top.append(modes)
+        top.append(self._space)
+
+        self._groups = Adw.PreferencesPage(vexpand=True)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        box.append(modes)
-        box.append(self._space)
-        box.append(Gtk.ScrolledWindow(child=self._groups, vexpand=True))
+        box.append(top)
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        box.append(self._groups)
         return box
 
     def _build_error_page(self) -> Gtk.Widget:
-        self._error = Adw.StatusPage(title=_("Could not work out the result"))
+        self._error = Adw.StatusPage(
+            icon_name="dialog-error-symbolic",
+            title=_("Could not work out the result"),
+        )
+        close = Gtk.Button(label=_("Close"), halign=Gtk.Align.CENTER)
+        close.add_css_class("pill")
+        close.connect("clicked", lambda _b: self.close())
+        self._error.set_child(close)
         return self._error
-
-    def _build_operating_page(self) -> Gtk.Widget:
-        self._op_label = Gtk.Label(label=phase_text("preparing"))
-        self._op_progress = Gtk.ProgressBar()
-        self._op_cancel = Gtk.Button(label=_("Cancel"), halign=Gtk.Align.CENTER)
-        self._op_cancel.connect("clicked", lambda _b: self._operation and self._operation.cancel())
-        self._op_reason = Gtk.Label()
-        self._op_reason.add_css_class("dim-label")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER,
-                      margin_start=36, margin_end=36)
-        for widget in (self._op_label, self._op_progress, self._op_cancel, self._op_reason):
-            box.append(widget)
-        return box
-
-    def _build_outcome_page(self) -> Gtk.Widget:
-        self._outcome = Adw.StatusPage()
-        self._outcome_button = Gtk.Button(halign=Gtk.Align.CENTER)
-        self._outcome_button.add_css_class("suggested-action")
-        self._outcome_button.connect("clicked", lambda _b: self._on_outcome_button())
-        self._outcome.set_child(self._outcome_button)
-        return self._outcome
-
-    def _build_confirm_bar(self) -> Gtk.Widget:
-        self._confirm = Gtk.Button(label=_("Remove"), sensitive=False, halign=Gtk.Align.FILL)
-        self._confirm.add_css_class("destructive-action")
-        self._confirm.connect("clicked", lambda _b: self._start_operation())
-        self._reason = Gtk.Label()
-        self._reason.add_css_class("dim-label")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12,
-                      margin_start=12, margin_end=12)
-        box.append(self._confirm)
-        box.append(self._reason)
-        return box
 
     # -- planning -----------------------------------------------------------
 
     def _replan(self) -> None:
         """Every tick or mode change re-plans; an in-flight plan is cancelled first."""
         self._cancel_worker()
+        self._confirm_bar.set_visible(False)
         self._progress.set_fraction(0)
         self._stack.set_visible_child_name("working")
         worker = PreviewWorker(
@@ -164,6 +161,10 @@ class PreviewDialog(Adw.Dialog):
         self._cancel_worker()
         self.close()
 
+    def _cancel_operation(self) -> None:
+        if self._operation:
+            self._operation.cancel()
+
     def _on_mode(self, button: Gtk.ToggleButton, mode: RemovalMode) -> None:
         if button.get_active() and mode is not self._mode:
             self._mode = mode
@@ -179,8 +180,10 @@ class PreviewDialog(Adw.Dialog):
     def _show(self, preview: Preview) -> None:
         self._preview = preview
         self._clear_groups()
-        self._add_notes(_("Karmel will not remove this"), refusal_lines(preview))
-        self._add_notes(_("Please note"), list(preview.warnings))
+        self._add_notes(_("Karmel will not remove this"), refusal_lines(preview),
+                        icon="dialog-warning-symbolic")
+        self._add_notes(_("Please note"), list(preview.warnings),
+                        icon="dialog-information-symbolic")
         ticked = [(i, True) for i in preview.orphaned_dependencies]
         unticked = [(i, False) for i in preview.kept_dependencies]
         self._add_group(ORPHANS_HEADING, sorted(ticked + unticked, key=lambda t: t[0].name), tickable=True)
@@ -190,16 +193,12 @@ class PreviewDialog(Adw.Dialog):
         self._add_cleanup_group(preview)
         self._space.set_label(space_summary(preview))
         confirm = confirm_text(preview)
-        self._confirm.set_label(confirm.label)
-        self._confirm.set_sensitive(confirm.sensitive)
-        self._reason.set_label(confirm.reason)
+        set_confirm_state(self._confirm, self._reason, confirm.label, confirm.sensitive, confirm.reason)
+        self._confirm_bar.set_visible(True)
         self._stack.set_visible_child_name("result")
 
     def _add_leftover_group(self, preview: Preview) -> None:
-        """Leftover User Data: always listed, ticked by default only under Remove completely.
-
-        Ticking changes nothing yet: removing user data arrives in a later version.
-        """
+        """Leftover User Data: always listed, ticked by default only under Remove completely."""
         if not preview.leftover_user_data:
             return
         group = Adw.PreferencesGroup(title=LEFTOVERS_HEADING)
@@ -216,12 +215,6 @@ class PreviewDialog(Adw.Dialog):
         self._shown.append(group)
 
     def _add_cleanup_group(self, preview: Preview) -> None:
-        """Cleanup Steps: each ticked by default and expandable to the items it would remove.
-
-        Confirming runs the ticked steps after the Removal: a snap's old revisions, the APT
-        steps and an AppImage's or Manual Install's launchers and icons (the left-behind step is
-        not wired up yet).
-        """
         if not preview.cleanup_steps:
             return
         group = build_cleanup_group(preview.cleanup_steps, self._step_ticks)
@@ -233,12 +226,14 @@ class PreviewDialog(Adw.Dialog):
             self._groups.remove(group)
         self._shown = []
 
-    def _add_notes(self, title: str, lines: list[str]) -> None:
+    def _add_notes(self, title: str, lines: list[str], *, icon: str = "") -> None:
         if not lines:
             return
         group = Adw.PreferencesGroup(title=title)
         for line in lines:
             row = Adw.ActionRow(title=GLib.markup_escape_text(line), title_lines=0)
+            if icon:
+                row.add_prefix(Gtk.Image(icon_name=icon, valign=Gtk.Align.CENTER))
             group.add(row)
         self._groups.add(group)
         self._shown.append(group)
@@ -262,9 +257,6 @@ class PreviewDialog(Adw.Dialog):
     # -- running the Operation ---------------------------------------------------
 
     def _ticked_steps(self, preview: Preview) -> list[CleanupKind]:
-        """The Cleanup Steps to run after the Removal: those with something to clean and still
-        ticked. A step skipped for a Protected Item is sent too, so the summary can say so. The
-        Left-behind Entries this Removal will leave are in the Preview, so a step with none is not sent."""
         return [s.kind for s in preview.cleanup_steps
                 if s.entries and (s.skipped or self._step_ticks.get(s.kind, True))]
 
@@ -275,10 +267,12 @@ class PreviewDialog(Adw.Dialog):
             return
         self._cancel_worker()
         self.set_can_close(False)  # closing now could hide a half-finished removal
-        self._op_label.set_label(_("Waiting for administrator approval…"))
-        self._op_cancel.set_sensitive(False)  # the password dialog has its own Cancel
-        self._op_reason.set_label("")
-        self._op_progress.set_fraction(0)
+        self._confirm_bar.set_visible(False)
+        self._op.label.set_label(_("Waiting for administrator approval…"))
+        self._op.cancel.set_sensitive(False)  # the password dialog has its own Cancel
+        self._op.reason.set_label("")
+        self._op.reason.set_visible(False)
+        self._op.progress.set_fraction(0)
         self._stack.set_visible_child_name("operating")
         self._operation = OperationWorker(
             self._launcher,
@@ -287,25 +281,27 @@ class PreviewDialog(Adw.Dialog):
         self._operation.start()
 
     def _ticked_leftovers(self, preview: Preview) -> list[Path]:
-        """The Leftover User Data left ticked on screen, which the helper moves to the Trash."""
         return [e.path for e in preview.leftover_user_data if self._leftover_ticks.get(e.path, e.ticked)]
 
     def _on_operation_event(self, event: dict) -> None:
         if event["event"] == "phase":
             self._set_phase(event["phase"], bool(event.get("cancellable")))
         elif event["event"] == "progress" and event.get("total"):
-            self._op_progress.set_fraction(event["done"] / event["total"])
+            self._op.progress.set_fraction(event["done"] / event["total"])
 
     def _set_phase(self, phase: str, cancellable: bool) -> None:
-        self._op_label.set_label(phase_text(phase))
+        self._op.label.set_label(phase_text(phase))
         sensitive, reason = cancel_state(cancellable)
-        self._op_cancel.set_sensitive(sensitive)
-        self._op_reason.set_label(reason)
+        self._op.cancel.set_sensitive(sensitive)
+        self._op.reason.set_label(reason)
+        self._op.reason.set_visible(bool(reason))
 
     def _on_operation_done(self, outcome: Outcome) -> None:
         self._operation = None
         self.set_can_close(True)
+        self._confirm_bar.set_visible(False)
         text = result_text(outcome)
+        self._outcome.set_icon_name(outcome_icon_name(outcome))
         self._outcome.set_title(text.title)
         self._outcome.set_description(text.description)
         self._outcome_next = ("replan" if text.replan else "retry" if text.retry
@@ -329,6 +325,7 @@ class PreviewDialog(Adw.Dialog):
             self.close()
 
     def _fail(self, error: Exception) -> None:
+        self._confirm_bar.set_visible(False)
         self._error.set_description(str(error))
         self._confirm.set_sensitive(False)
         self._stack.set_visible_child_name("error")

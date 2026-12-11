@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from karmel.i18n import _
 from karmel.preferences import Preferences
@@ -18,18 +18,33 @@ class PreferencesDialog(Adw.Dialog):
         self._prefs = preferences
         self._on_changed = on_changed  # the list of software is stale: scan again
         self._rows: list[Adw.ActionRow] = []
+        self._empty_row: Adw.ActionRow | None = None
 
         self._group = Adw.PreferencesGroup(
-            title=_("AppImage folders"), margin_top=12, margin_bottom=12, margin_start=12, margin_end=12,
-            description=_("Karmel always looks in your home folder's usual places. Add other folders to scan too."))
-        add = Gtk.Button(label=_("Add folder…"), valign=Gtk.Align.CENTER)
+            title=_("AppImage folders"),
+            description=_(
+                "Karmel always looks in your home folder's usual places. "
+                "Add other folders to scan too."
+            ),
+        )
+        add = Gtk.Button(valign=Gtk.Align.CENTER)
+        add_box = Gtk.Box(spacing=6)
+        add_box.append(Gtk.Image(icon_name="list-add-symbolic"))
+        add_box.append(Gtk.Label(label=_("Add folder…")))
+        add.set_child(add_box)
         add.connect("clicked", lambda _b: self._choose_folder())
         self._group.set_header_suffix(add)
         self._fill()
 
+        page = Adw.PreferencesPage()
+        page.add(self._group)
+
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title=_("Preferences")))
+
         view = Adw.ToolbarView()
-        view.add_top_bar(Adw.HeaderBar())
-        view.set_content(Gtk.ScrolledWindow(child=self._group))
+        view.add_top_bar(header)
+        view.set_content(page)
         self.set_child(view)
 
     def add_folder(self, folder: Path) -> None:
@@ -52,10 +67,24 @@ class PreferencesDialog(Adw.Dialog):
         for row in self._rows:
             self._group.remove(row)
         self._rows = []
-        for folder in self._prefs.appimage_folders:
-            row = Adw.ActionRow(title=str(folder))
-            remove = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
-                                tooltip_text=_("Stop scanning this folder"))
+        if self._empty_row is not None:
+            self._group.remove(self._empty_row)
+            self._empty_row = None
+
+        folders = self._prefs.appimage_folders
+        if not folders:
+            empty = Adw.ActionRow(title=_("No extra folders added"))
+            empty.add_css_class("dim-label")
+            self._group.add(empty)
+            self._empty_row = empty
+            return
+
+        for folder in folders:
+            row = Adw.ActionRow(title=GLib.markup_escape_text(str(folder)))
+            remove = Gtk.Button(
+                icon_name="list-remove-symbolic", valign=Gtk.Align.CENTER,
+                tooltip_text=_("Stop scanning this folder"),
+            )
             remove.add_css_class("flat")
             remove.connect("clicked", lambda _b, f=folder: self.remove_folder(f))
             row.add_suffix(remove)
