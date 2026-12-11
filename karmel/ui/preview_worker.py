@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from gi.repository import GLib
 
 from karmel.backends.base import SimulationCancelled, SourceBackend
-from karmel.core.model import InstalledItem, Preview, RemovalMode
+from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
 
@@ -22,8 +22,8 @@ class PreviewWorker:
 
     def __init__(
         self,
-        backend: SourceBackend,
-        item: InstalledItem,
+        backend: SourceBackend | Mapping[Source, SourceBackend],
+        item: InstalledItem | Sequence[InstalledItem],
         mode: RemovalMode,
         keep: frozenset[str],
         machine: MachineFacts,

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from karmel.core.reinstall import FILE_SOURCES, blocked_reason
+from karmel.core.model import Source
+from karmel.core.reinstall import FILE_SOURCES, blocked_reason, display_name, entry_for_item
 from karmel.history import HistoryEntry, HistoryStep
 from karmel.i18n import _
 from karmel.ui.operation_text import freed_text, step_name
@@ -85,3 +86,31 @@ def describe_entry(entry: HistoryEntry) -> EntryText:
     items_label = ", ".join(entry.items) or _("Unknown item")
     return EntryText(_kind_title(entry.kind, items_label), subtitle, _status(entry), tuple(details),
                      reinstallable=removed and not blocked_reason(entry))
+
+
+@dataclass(frozen=True)
+class EntryItemText:
+    item: str
+    label: str
+    source_label: str
+    reinstallable: bool
+    blocked_reason: str
+
+
+def describe_entry_items(entry: HistoryEntry) -> tuple[EntryItemText, ...]:
+    """Per-item Reinstall rows for an expanded multi-item Removal record."""
+    if entry.kind != "remove" or len(entry.items) <= 1:
+        return ()
+    rows: list[EntryItemText] = []
+    for raw_item in entry.items:
+        scoped = entry_for_item(entry, raw_item)
+        src_label = Source.from_wire(scoped.source).label if scoped.source in {s.wire for s in Source} else _("Unknown")
+        reason = blocked_reason(entry, raw_item)
+        rows.append(EntryItemText(
+            item=raw_item,
+            label=display_name(scoped),
+            source_label=src_label,
+            reinstallable=not reason,
+            blocked_reason=reason,
+        ))
+    return tuple(rows)

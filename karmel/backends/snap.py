@@ -102,11 +102,12 @@ class SnapBackend(SourceBackend):
             old_revisions=self.old_revisions(item.name),
         )
 
-    def old_revisions(self, besides: str | None = None) -> tuple[CleanupEntry, ...]:
-        """The Snap Cleanup Step's candidates: disabled revisions of every snap but `besides`.
+    def old_revisions(self, besides: str | set[str] | frozenset[str] | None = None) -> tuple[CleanupEntry, ...]:
+        """The Snap Cleanup Step's candidates: disabled revisions of every snap not in `besides`.
         An active (current) revision is never listed."""
+        excluded = {besides} if isinstance(besides, str) else (set(besides) if besides else set())
         old = sorted((s for s in self._get("/v2/snaps?select=all")
-                      if s["status"] != "active" and s["name"] != besides),
+                      if s["status"] != "active" and s["name"] not in excluded),
                      key=lambda s: (s["name"], len(s["revision"]), s["revision"]))
         return tuple(CleanupEntry(s["name"], s.get("installed-size", 0),
                                   _("Revision {rev}").format(rev=s["revision"]), s["revision"])

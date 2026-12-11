@@ -58,6 +58,8 @@ class HistoryEntry:
     source: str = ""  # the Source's wire name (apt, snap, flatpak...); "" in a record that did not say
     # Facts the Operation read about its item, for a later Reinstall: version, build, channel, origin...
     details: dict = field(default_factory=dict)
+    # Multi-item Removals store per-item {item, source, details} records here for individual Reinstall.
+    item_details: tuple[dict, ...] = ()
 
     @property
     def home_folders(self) -> tuple[str, ...]:
@@ -76,6 +78,7 @@ class HistoryWriter:
                       "user": user.name, "items": list(items), "source": source}
         self.orphaned: list[str] = []
         self.details: dict = {}  # what the Operation read about its item; kept on every record
+        self.item_details: list[dict] = []  # per-item metadata for multi-item Removals
         self.steps_done = 0
         self.failed = False
 
@@ -93,8 +96,9 @@ class HistoryWriter:
                      stopped_after_step=self.steps_done)
 
     def _append(self, record: str, **fields) -> None:
+        extra = {"item_details": self.item_details} if self.item_details else {}
         line = json.dumps({"record": record, **self._base, "orphaned_dependencies": self.orphaned,
-                           "details": self.details,
+                           "details": self.details, **extra,
                            "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                            **fields}) + "\n"
         try:
@@ -149,7 +153,8 @@ def read_history(path: Path = HISTORY_PATH) -> list[HistoryEntry]:
                 stopped_after_step=entry.get("stopped_after_step", 0),
                 space_freed=entry.get("space_freed", 0),
                 source=first.get("source", ""),
-                details=d if isinstance(d := entry.get("details", {}), dict) else {}))
+                details=d if isinstance(d := entry.get("details", {}), dict) else {},
+                item_details=tuple(x for x in entry.get("item_details", ()) if isinstance(x, dict))))
         except (ValueError, KeyError, TypeError):
             continue
     return result

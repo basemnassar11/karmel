@@ -8,7 +8,8 @@ No GUI, no root, no I/O beyond the backend.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from karmel.core import model
@@ -75,9 +76,37 @@ def display_name(entry: HistoryEntry) -> str:
     return item.split("/")[1] if entry.source == "flatpak" and item.count("/") == 3 else item
 
 
-def blocked_reason(entry: HistoryEntry) -> str:
-    """Why this History record can never be reinstalled, from the record alone; "" when it can."""
-    if entry.kind != "remove" or entry.status != "done" or len(entry.items) != 1:
+def entry_for_item(entry: HistoryEntry, item: str) -> HistoryEntry:
+    """View a single item from a multi-item History record with its own Source, details, and Trash warnings."""
+    if len(entry.items) == 1 and entry.items[0] == item and entry.source != "multi":
+        return entry
+    meta = next((m for m in entry.item_details if m.get("item") == item), None)
+    if meta is None:
+        return replace(entry, items=(item,), source="", details={})
+    names = set(meta.get("names") or ())
+    if not names:
+        src = meta.get("source", "")
+        names = {item.split("/")[1] if src == "flatpak" and item.count("/") == 3 else item}
+    steps = tuple(
+        s for s in entry.steps
+        if s.name != "user_data" or (s.home_folder and Path(s.home_folder).name in names)
+    )
+    return replace(
+        entry,
+        items=(item,),
+        source=str(meta.get("source", "")),
+        details=dict(meta.get("details") or {}),
+        steps=steps,
+    )
+
+
+def blocked_reason(entry: HistoryEntry, item: str | None = None) -> str:
+    """Why this History record (or one item in a multi-item record) can never be reinstalled."""
+    if entry.kind != "remove" or entry.status != "done":
+        return _("Only a finished removal can be reinstalled.")
+    if item is not None:
+        entry = entry_for_item(entry, item)
+    elif len(entry.items) != 1:
         return _("Only a finished removal can be reinstalled.")
     if entry.source in FILE_SOURCES:
         return _("AppImages and Manual Installs can't be reinstalled: Karmel has no Source to fetch them from.")
@@ -86,13 +115,14 @@ def blocked_reason(entry: HistoryEntry) -> str:
     return ""
 
 
-def plan_reinstall(entry: HistoryEntry, backend: SourceBackend | None) -> ReinstallPreview:
-    """The Preview of reinstalling what `entry` removed. `backend` is the entry's Source
-    (None is fine when blocked_reason already says no)."""
-    if reason := blocked_reason(entry):
-        return ReinstallPreview(entry, None, refused=reason)
-    offer = backend.offer(entry.items[0], entry.details)
-    return ReinstallPreview(entry, offer, refusal(entry, offer), _warnings(entry, offer))
+def plan_reinstall(entry: HistoryEntry, backend: SourceBackend | None, item: str | None = None) -> ReinstallPreview:
+    """The Preview of reinstalling what `entry` (or `item` within it) removed."""
+    if reason := blocked_reason(entry, item):
+        scoped = entry_for_item(entry, item) if item is not None else entry
+        return ReinstallPreview(scoped, None, refused=reason)
+    scoped = entry_for_item(entry, item) if item is not None else entry
+    offer = backend.offer(scoped.items[0], scoped.details)
+    return ReinstallPreview(scoped, offer, refusal(scoped, offer), _warnings(scoped, offer))
 
 
 def refusal(entry: HistoryEntry, offer: Offer) -> str:

@@ -33,6 +33,8 @@ class Plan:
     # The window's XDG_CURRENT_DESKTOP. The helper has no desktop session of its own, so it uses this
     # only to ADD Protected Items (the running desktop's packages); an empty one adds nothing.
     session: str = ""
+    # Multi-item Removal only (source == "multi"): ((source, id_or_path, per_user), ...).
+    targets: tuple[tuple[str, str, bool], ...] = ()
 
     def to_dict(self) -> dict:
         extra = {"user_data": list(self.user_data)} if self.user_data else {}
@@ -46,6 +48,8 @@ class Plan:
             extra["session"] = self.session
         if self.cleanup_files:
             extra["cleanup_files"] = list(self.cleanup_files)
+        if self.targets:
+            extra["targets"] = [list(t) for t in self.targets]
         return {
             "version": PLAN_VERSION, "action": self.action, "source": self.source,
             "mode": self.mode.name.lower(), "items": list(self.items),

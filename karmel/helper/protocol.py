@@ -22,9 +22,10 @@ from karmel.core.repair import RepairPreview
 from karmel.helper.protocol_reinstall import parse_reinstall
 from karmel.helper.plan import PLAN_VERSION, Plan  # noqa: F401  (re-exported)
 from karmel.helper.plan_fields import (  # noqa: F401  (re-exported: the window and the tests import them from here)
-    APT_STEPS, FILE_STEPS, FLATPAK_STEPS, LEFT_BEHIND_KINDS, LEFT_BEHIND_STEP, MAX_CLEANUP_FILES, MAX_KEPT,
+    APT_STEPS, FILE_STEPS, FLATPAK_STEPS, LEFT_BEHIND_KINDS, LEFT_BEHIND_STEP, MAX_CLEANUP_FILES, MAX_ITEMS, MAX_KEPT,
     MAX_LEFT_BEHIND, MAX_OLD_REVISIONS, MAX_USER_DATA, NAME_RE, REF_RE, SNAP_NAME_RE, SNAP_REVISION_RE, SNAP_STEPS,
-    STEPS, PlanRejected, _fingerprint, _left_behind, _names, _old_revisions, _paths, _refs, _session, _steps, _user_data)
+    STEPS, PlanRejected, _fingerprint, _left_behind, _names, _old_revisions, _paths, _refs, _session, _steps, _targets,
+    _user_data)
 
 if TYPE_CHECKING:
     from karmel.core.system_cleanup import CleanupPreview
@@ -51,9 +52,9 @@ class Exit(enum.IntEnum):
 
 SOURCES = tuple(s.wire for s in Source)
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
-# user_data, cleanup_files and left_behind absent mean none; per_user is for Flatpak only;
+# user_data, cleanup_files, left_behind and targets absent mean none; per_user is for Flatpak only;
 # history and restore_snapshot are a Reinstall's.
-_OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot", "session"}
+_OPTIONAL_KEYS = {"user_data", "per_user", "cleanup_files", "left_behind", "history", "restore_snapshot", "session", "targets"}
 _MODES = {m.name.lower(): m for m in RemovalMode}
 
 
@@ -84,25 +85,45 @@ class StepResult:
             return None
 
 
+def _target_id(item: model.InstalledItem) -> str:
+    if item.source is Source.FLATPAK and item.flatpak:
+        return item.flatpak.ref
+    if item.source in model.FILE_SOURCES and item.file_facts:
+        return str(item.file_facts.path)
+    return item.name
+
+
 def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
                       ticked_steps: Collection[CleanupKind] | None = None) -> Plan:
-    """The plan for a confirmed Preview: the item, the unticked dependencies, the fingerprint,
-    the Cleanup Steps the user left ticked (the Preview's own defaults when ticked_steps is None;
-    steps the helper cannot run for this Source are left out), those steps' entries (a snap's old
-    revisions, an AppImage's or Manual Install's launchers and icons), and the Leftover User Data
-    left ticked (none by default: never silent). An AppImage or Manual Install is named by its path."""
-    source = preview.item.source
-    flatpak = source is Source.FLATPAK
+    """The plan for a confirmed Preview: one or more items, the unticked dependencies, the
+    fingerprint, the ticked Cleanup Steps with their entries, and the ticked Leftover User Data."""
     if ticked_steps is None:
         ticked_steps = [s.kind for s in preview.cleanup_steps if s.ticked]
     names = {k.name.lower() for k in ticked_steps}
     old = _old_revisions_ticked(preview.cleanup_steps, ticked_steps)
+    confirmed = _left_behind_ticked(preview.cleanup_steps, ticked_steps)
+    selected = preview.selected_items
+    if len(selected) > 1:
+        launchers = CleanupKind.LAUNCHERS_AND_ICONS in ticked_steps
+        has_files = any(i.source in model.FILE_SOURCES for i in selected)
+        cleanup_files = tuple(str(f.path) for f in preview.cleanup_files) if (has_files and launchers) else ()
+        targets = tuple((i.source.wire, _target_id(i), bool(i.flatpak and i.flatpak.per_user)) for i in selected)
+        return Plan(
+            action="remove", source="multi", mode=preview.mode,
+            items=tuple(t[1] for t in targets), mark_explicit=preview.mark_explicit,
+            fingerprint=fingerprint(selected, preview.mode, preview), old_revisions=old,
+            steps=tuple(n for n in STEPS["multi"] if n in names),
+            user_data=tuple(str(p) for p in user_data),
+            cleanup_files=cleanup_files, left_behind=confirmed, targets=targets,
+        )
+
+    source = preview.item.source
+    flatpak = source is Source.FLATPAK
     files = {}
     if source in (Source.APPIMAGE, Source.MANUAL):
         launchers = CleanupKind.LAUNCHERS_AND_ICONS in ticked_steps
         files = {"items": (str(preview.files[0].path),),
                  "cleanup_files": tuple(str(f.path) for f in preview.cleanup_files) if launchers else ()}
-    confirmed = _left_behind_ticked(preview.cleanup_steps, ticked_steps)
     return Plan(**{
         "action": "remove", "source": source.wire, "mode": preview.mode,
         "items": (preview.item.flatpak.ref if flatpak else preview.item.name,),
@@ -167,11 +188,15 @@ def _plan_from(data: dict, argv_action: str) -> Plan:
     if action == "cleanup":
         return _cleanup_plan(data)
     source = data["source"]
-    if source not in SOURCES:
-        raise PlanRejected("Only APT packages, snaps, Flatpaks, AppImages and Manual Installs can be removed in this version.")
     mode = _MODES.get(data["mode"]) if isinstance(data["mode"], str) else None
     if mode is None:
         raise PlanRejected("The removal mode is not one of the known modes.")
+    if action == "remove" and source == "multi":
+        return _multi_plan(data, action, mode)
+    if source not in SOURCES:
+        raise PlanRejected("Only APT packages, snaps, Flatpaks, AppImages and Manual Installs can be removed in this version.")
+    if "targets" in data:
+        raise PlanRejected("Only a multi-item removal names targets.")
     snap = source == "snap"
     flatpak = source == "flatpak"
     if flatpak != ("per_user" in data) or (flatpak and type(data["per_user"]) is not bool):
@@ -221,6 +246,37 @@ def _cleanup_plan(data: dict) -> Plan:
         raise PlanRejected("Old revisions are named but their cleanup step is not ticked.")
     return Plan("cleanup", "system", RemovalMode.REMOVE, (), (), _fingerprint(data), steps,
                 old_revisions=old_revisions, left_behind=_left_behind(data.get("left_behind", []), steps))
+
+
+def _multi_plan(data: dict, action: str, mode: RemovalMode) -> Plan:
+    if "per_user" in data or "history" in data or "restore_snapshot" in data:
+        raise PlanRejected("A multi-item removal cannot set per_user or history.")
+    targets = _targets(data.get("targets"), data["items"], SOURCES)
+    target_sources = {t[0] for t in targets}
+    apt_names = {t[1] for t in targets if t[0] == "apt"}
+    kept = _names(data["mark_explicit"], "mark_explicit", limit=MAX_KEPT)
+    if kept and "apt" not in target_sources:
+        raise PlanRejected("Only an APT removal has packages to keep.")
+    if set(kept) & apt_names:
+        raise PlanRejected("An item being removed cannot also be kept.")
+    old_revisions = _old_revisions(data["old_revisions"])
+    if old_revisions and "snap" not in target_sources:
+        raise PlanRejected("Only a snap removal can name old revisions.")
+    steps = _steps(data["steps"], "multi")
+    if old_revisions and "old_snap_revisions" not in steps:
+        raise PlanRejected("Old revisions are named but their cleanup step is not ticked.")
+    cleanup = _paths(data.get("cleanup_files", []), "cleanup_files", MAX_CLEANUP_FILES)
+    if cleanup and not (target_sources & set(FILE_SOURCES)):
+        raise PlanRejected("Only an AppImage or Manual Install plan names launcher files.")
+    if cleanup and "launchers_and_icons" not in steps:
+        raise PlanRejected("Launcher files are named but their cleanup step is not ticked.")
+    return Plan(
+        action=action, source="multi", mode=mode, items=tuple(t[1] for t in targets),
+        mark_explicit=kept, fingerprint=_fingerprint(data), steps=steps,
+        user_data=_user_data(data.get("user_data", [])), old_revisions=old_revisions,
+        cleanup_files=cleanup, left_behind=_left_behind(data.get("left_behind", []), steps),
+        targets=targets,
+    )
 
 
 def _file_plan(data: dict, action: str, mode: RemovalMode) -> Plan:

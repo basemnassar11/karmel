@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from karmel.backends.apt_health import describe_problem
 from karmel.backends.checksums import ChecksumCache, default_cache_path
@@ -20,12 +20,15 @@ from karmel.ui.details_pane import DetailsPane
 from karmel.ui.dialog_pages import clamp_fraction, escape_markup
 from karmel.ui.history_dialog import HistoryDialog
 from karmel.ui.inventory_row import build_row_factory
-from karmel.ui.inventory_toolbar import build_header, build_toolbar
+from karmel.ui.inventory_toolbar import build_header, build_message_page, build_scanning_page, build_toolbar
 from karmel.ui.preferences_dialog import PreferencesDialog
 from karmel.ui.preview_dialog import PreviewDialog
 from karmel.ui.repair_dialog import RepairDialog
 from karmel.ui.row_text import count_summary, unavailable_notice
 from karmel.ui.scan_worker import ScanWorker
+from karmel.ui.selection_bar import (
+    SelectionController, SelectionNotifier, SelectionState, attach_window_shortcuts, build_selection_bar, item_key,
+)
 
 
 class ItemObject(GObject.Object):
@@ -34,15 +37,6 @@ class ItemObject(GObject.Object):
     def __init__(self, item: InstalledItem):
         super().__init__()
         self.item = item
-
-
-def _item_key(item: InstalledItem) -> tuple[Source, str, str, str]:
-    return (
-        item.source,
-        item.name,
-        item.file_facts.path if item.file_facts else "",
-        item.flatpak.ref if item.flatpak else "",
-    )
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -68,6 +62,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._inventory = Inventory()
         self._store = Gio.ListStore.new(ItemObject)
+        self._selection_state = SelectionState()
+        self._selection_notifier = SelectionNotifier()
 
         self._register_actions()
         self._register_shortcuts()
@@ -83,8 +79,18 @@ class MainWindow(Adw.ApplicationWindow):
             has_preferences=self._preferences is not None,
             on_cleanup=self._open_cleanup,
             on_history=self._open_history,
+            on_toggle_select=self._set_selection_mode,
         )
+        self._select_toggle = self._header.select_toggle
         self._header_title = self._header.title
+        self._sel_ctrl = SelectionController(
+            state=self._selection_state, notifier=self._selection_notifier,
+            toggle=self._select_toggle, listview=self._listview,
+            selection=self._selection, store=self._store,
+            bar=self._selection_bar, details=self._details,
+            all_items=lambda: self._inventory.items,
+            on_show_details=self._show_details, on_open_batch=self._open_batch_preview,
+        )
 
         inventory_view = Adw.ToolbarView()
         inventory_view.add_top_bar(self._header.bar)
@@ -117,6 +123,8 @@ class MainWindow(Adw.ApplicationWindow):
         narrow.add_setter(self._header.cleanup_icon, "visible", True)
         narrow.add_setter(self._header.history_label, "visible", False)
         narrow.add_setter(self._header.history_icon, "visible", True)
+        narrow.add_setter(self._header.select_label, "visible", False)
+        narrow.add_setter(self._header.select_icon, "visible", True)
         narrow.add_setter(self._toolbar.filter_row, "orientation", Gtk.Orientation.VERTICAL)
         self.add_breakpoint(narrow)
 
@@ -151,16 +159,13 @@ class MainWindow(Adw.ApplicationWindow):
             self.add_action(prefs)
 
     def _register_shortcuts(self) -> None:
-        ctrl = Gtk.ShortcutController(scope=Gtk.ShortcutScope.LOCAL)
-        ctrl.add_shortcut(Gtk.Shortcut.new(
-            Gtk.ShortcutTrigger.parse_string("<Control>f"),
-            Gtk.CallbackAction.new(lambda *_a: self._focus_search()),
-        ))
-        ctrl.add_shortcut(Gtk.Shortcut.new(
-            Gtk.ShortcutTrigger.parse_string("F5|<Control>r"),
-            Gtk.CallbackAction.new(lambda *_a: self._request_scan()),
-        ))
-        self.add_controller(ctrl)
+        attach_window_shortcuts(
+            self,
+            on_focus_search=self._focus_search,
+            on_rescan=self._request_scan,
+            on_select_all=self._select_all_shortcut,
+            on_escape=self._escape_shortcut,
+        )
 
     def _request_scan(self) -> bool:
         if self.get_visible_dialog() is not None:
@@ -183,30 +188,8 @@ class MainWindow(Adw.ApplicationWindow):
     # -- pages ------------------------------------------------------------
 
     def _build_scanning_page(self) -> Gtk.Widget:
-        self._progress = Gtk.ProgressBar(
-            show_text=True, text=_("Scanning installed software…"),
-            ellipsize=Pango.EllipsizeMode.END,
-        )
-        heading = Gtk.Label(label=_("Scanning Installed Software"))
-        heading.add_css_class("title-2")
-        sub = Gtk.Label(
-            label=_("Reading APT, Snap, Flatpak, AppImages, and Manual Installs…"),
-            wrap=True,
-            justify=Gtk.Justification.CENTER,
-        )
-        sub.add_css_class("dim-label")
-        cancel = Gtk.Button(label=_("Cancel"), halign=Gtk.Align.CENTER)
-        cancel.add_css_class("pill")
-        cancel.connect("clicked", lambda _b: self._worker and self._worker.cancel())
-
-        box = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=12,
-            valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER,
-        )
-        for widget in (heading, sub, self._progress, cancel):
-            box.append(widget)
-        clamp = Adw.Clamp(maximum_size=420, child=box, margin_start=24, margin_end=24)
-        return clamp
+        page, self._progress = build_scanning_page(lambda: self._worker and self._worker.cancel())
+        return page
 
     def _build_controls(self) -> Gtk.Widget:
         self._toolbar = build_toolbar(self._refresh)
@@ -222,12 +205,17 @@ class MainWindow(Adw.ApplicationWindow):
         return self._toolbar.root
 
     def _build_list_page(self) -> Gtk.Widget:
-        factory = build_row_factory(self._open_preview)
+        factory = build_row_factory(
+            self._open_preview,
+            is_selection_mode=lambda: self._selection_state.active,
+            is_checked=self._selection_state.is_selected,
+            notifier=self._selection_notifier,
+        )
         self._selection = Gtk.SingleSelection(model=self._store, autoselect=False, can_unselect=True)
         self._selection.connect("notify::selected-item", lambda *_a: self._show_details())
-        listview = Gtk.ListView(model=self._selection, factory=factory, show_separators=True)
-        listview.connect("activate", self._on_row_activated)
-        scrolled = Gtk.ScrolledWindow(child=listview, vexpand=True)
+        self._listview = Gtk.ListView(model=self._selection, factory=factory, show_separators=True)
+        self._listview.connect("activate", self._on_row_activated)
+        scrolled = Gtk.ScrolledWindow(child=self._listview, vexpand=True)
 
         self._reset_btn = Gtk.Button(label=_("Reset filters"), halign=Gtk.Align.CENTER)
         self._reset_btn.add_css_class("pill")
@@ -243,19 +231,20 @@ class MainWindow(Adw.ApplicationWindow):
         self._list_stack.add_named(scrolled, "items")
         self._list_stack.add_named(self._empty_status, "empty-filter")
 
+        self._selection_bar = build_selection_bar(
+            on_select_all=lambda: self._sel_ctrl.select_all_visible(),
+            on_clear=lambda: self._sel_ctrl.clear(),
+            on_remove=self._open_batch_preview,
+        )
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.append(self._build_controls())
         page.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         page.append(self._list_stack)
+        page.append(self._selection_bar.bar)
         return page
 
     def _build_message_page(self) -> Gtk.Widget:
-        self._message = Adw.StatusPage(icon_name="dialog-warning-symbolic")
-        again = Gtk.Button(label=_("Scan again"), halign=Gtk.Align.CENTER)
-        again.add_css_class("suggested-action")
-        again.add_css_class("pill")
-        again.connect("clicked", lambda _b: self._start_scan())
-        self._message.set_child(again)
+        self._message = build_message_page(self._start_scan)
         return self._message
 
     # -- browsing ---------------------------------------------------------
@@ -286,7 +275,9 @@ class MainWindow(Adw.ApplicationWindow):
         summary = count_summary(len(items), len(total_items), show_system=self._show_system_packages)
         self._header_title.set_subtitle(summary)
         self._status_label.set_visible(self._checking_checksums)
-        if not items:
+        if self._selection_state.active:
+            self._sel_ctrl.sync()
+        elif not items:
             self._details.show_item(None)
 
     def _reset_filters(self) -> None:
@@ -301,6 +292,8 @@ class MainWindow(Adw.ApplicationWindow):
             self._selection.unselect_all()
 
     def _show_details(self) -> None:
+        if self._selection_state.active:
+            return
         selected = self._selection.get_selected_item()
         item = selected.item if selected is not None else None
         self._details.show_item(item)
@@ -311,9 +304,44 @@ class MainWindow(Adw.ApplicationWindow):
                 self._split.set_show_content(False)
 
     def _on_row_activated(self, _listview, position: int) -> None:
-        """Open the Removal Preview for the activated item."""
-        if (item_obj := self._store.get_item(position)) is not None:
-            self._open_preview(item_obj.item)
+        """Toggle check in Selection Mode, or open Removal Preview in normal mode."""
+        if (item_obj := self._store.get_item(position)) is None:
+            return
+        if self._selection_state.active:
+            self._selection_state.toggle(item_obj.item)
+            self._sel_ctrl.sync()
+            return
+        self._open_preview(item_obj.item)
+
+    def _set_selection_mode(self, active: bool) -> None:
+        if hasattr(self, "_sel_ctrl"):
+            self._sel_ctrl.set_mode(active)
+
+    def _select_all_shortcut(self) -> bool:
+        if self.get_visible_dialog() is None and self._selection_state.active:
+            self._sel_ctrl.select_all_visible()
+            return True
+        return False
+
+    def _escape_shortcut(self) -> bool:
+        if self.get_visible_dialog() is None and self._selection_state.active:
+            self._sel_ctrl.set_mode(False)
+            return True
+        return False
+
+    def _open_batch_preview(self) -> None:
+        if self.get_visible_dialog() is not None:
+            return
+        items = self._sel_ctrl.selected_items()
+        if not items:
+            return
+        if len(items) == 1:
+            self._open_preview(items[0])
+            return
+        PreviewDialog(
+            self._by_source, items, self._inventory.items,
+            on_removed=self._start_scan, on_repair=self._open_repair,
+        ).present(self)
 
     def _open_preview(self, item: InstalledItem) -> None:
         if self.get_visible_dialog() is not None:
@@ -344,6 +372,7 @@ class MainWindow(Adw.ApplicationWindow):
     # -- scanning -----------------------------------------------------------
 
     def _start_scan(self) -> None:
+        self._set_selection_mode(False)
         if self._worker:
             self._worker.cancel()
         if self._checker:
@@ -405,11 +434,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._checking_checksums = False
         self._inventory.apply_checksums(results)
         selected = self._selection.get_selected_item()
-        selected_key = _item_key(selected.item) if selected is not None else None
+        selected_key = item_key(selected.item) if selected is not None else None
         self._refresh()
         if selected_key is not None:  # the refresh rebuilt the list: keep the open item selected
             for position, row in enumerate(self._store):
-                if _item_key(row.item) == selected_key:
+                if item_key(row.item) == selected_key:
                     self._selection.set_selected(position)
                     break
 

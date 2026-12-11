@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from gi.repository import Adw, GLib, Gtk
 
 from karmel.backends.base import SourceBackend
-from karmel.core.model import CleanupKind, InstalledItem, Preview, RemovalMode
+from karmel.core.model import CleanupKind, InstalledItem, Preview, RemovalMode, Source
 from karmel.helper.protocol import plan_from_preview
 from karmel.i18n import _
-from karmel.launcher import Launcher, Outcome, OutcomeKind
+from karmel.launcher import Launcher, Outcome
 from karmel.machine_facts import read_machine_facts
 from karmel.ui.cleanup_group import build_cleanup_group
 from karmel.ui.dialog_pages import (
@@ -21,8 +21,8 @@ from karmel.ui.dialog_pages import (
 )
 from karmel.ui.operation_text import cancel_state, phase_text, result_text
 from karmel.ui.preview_text import (
-    DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, confirm_text, file_lines, leftover_text,
-    refusal_lines, space_summary,
+    DEPENDENTS_HEADING, LEFTOVERS_HEADING, ORPHANS_HEADING, SELECTED_HEADING, confirm_text, file_lines,
+    leftover_text, preview_header, refusal_lines, space_summary,
 )
 from karmel.ui.preview_worker import PreviewWorker
 from karmel.ui.operation_worker import OperationWorker
@@ -30,20 +30,23 @@ from karmel.ui.row_text import format_size
 
 
 class PreviewDialog(Adw.Dialog):
-    def __init__(self, backend: SourceBackend, item: InstalledItem,
+    def __init__(self, backend: SourceBackend | Mapping[Source, SourceBackend],
+                 item: InstalledItem | Sequence[InstalledItem],
                  inventory: Sequence[InstalledItem] = (),
                  launcher: Launcher | None = None,
                  on_removed: Callable[[], None] = lambda: None,
                  on_repair: Callable[[], None] = lambda: None,
                  home: Path | None = None, system_root: Path = Path("/")):
-        super().__init__(title=item.name, content_width=500, content_height=580)
+        selected = (item,) if isinstance(item, InstalledItem) else tuple(item)
+        title, subtitle = preview_header(selected)
+        super().__init__(title=title, content_width=500, content_height=580)
         self._launcher = launcher or Launcher()
         self._on_removed = on_removed  # called when something was removed: the list is stale
         self._on_repair = on_repair  # called when the user chooses Run Repair after a broken result
         self._preview: Preview | None = None  # the Preview on screen, which Confirm sends
         self._operation: OperationWorker | None = None
         self._backend = backend
-        self._item = item
+        self._item = item if isinstance(item, InstalledItem) else selected
         self._machine = read_machine_facts()
         self._home = home or Path.home()  # where the Preview looks for Leftover User Data and entries
         self._system_root = system_root
@@ -80,7 +83,7 @@ class PreviewDialog(Adw.Dialog):
         )
 
         header = Adw.HeaderBar()
-        header.set_title_widget(Adw.WindowTitle(title=item.name, subtitle=item.source.label))
+        header.set_title_widget(Adw.WindowTitle(title=title, subtitle=subtitle))
 
         view = Adw.ToolbarView(bottom_bar_style=Adw.ToolbarStyle.RAISED)
         view.add_top_bar(header)
@@ -194,6 +197,8 @@ class PreviewDialog(Adw.Dialog):
     def _show(self, preview: Preview) -> None:
         self._preview = preview
         self._clear_groups()
+        if len(preview.selected_items) > 1:
+            self._add_selected_group(preview.selected_items)
         self._add_notes(_("Karmel will not remove this"), refusal_lines(preview),
                         icon="dialog-warning-symbolic")
         self._add_notes(_("Please note"), list(preview.warnings),
@@ -210,6 +215,15 @@ class PreviewDialog(Adw.Dialog):
         set_confirm_state(self._confirm, self._reason, confirm.label, confirm.sensitive, confirm.reason)
         self._confirm_bar.set_visible(True)
         self._stack.set_visible_child_name("result")
+
+    def _add_selected_group(self, items: tuple[InstalledItem, ...]) -> None:
+        group = Adw.PreferencesGroup(title=GLib.markup_escape_text(SELECTED_HEADING))
+        for item in items:
+            group.add(plain_action_row(
+                item.name, f"{item.source.label} · {format_size(item.installed_size)}", title_lines=0,
+            ))
+        self._groups.add(group)
+        self._shown.append(group)
 
     def _add_leftover_group(self, preview: Preview) -> None:
         """Leftover User Data: always listed, ticked by default only under Remove completely."""
@@ -326,7 +340,7 @@ class PreviewDialog(Adw.Dialog):
             {"replan": _("Show the fresh preview"), "retry": _("Try again"),
              "repair": _("Run Repair"), "close": _("Close")}[self._outcome_next])
         self._stack.set_visible_child_name("outcome")
-        if outcome.kind is OutcomeKind.DONE:
+        if not outcome.nothing_changed:
             self._on_removed()
 
     def _on_outcome_button(self) -> None:

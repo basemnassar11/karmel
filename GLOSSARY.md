@@ -47,7 +47,7 @@ The machine-wide record of every **Operation**: what it removed, which **Cleanup
 _Avoid_: Log, audit trail
 
 **Removal**:
-Taking one **Installed Item** off the machine, together with its **Orphaned Dependencies**, in one of two **Removal Modes**.
+Taking one or more **Installed Items** off the machine, together with their **Orphaned Dependencies**, in one of two **Removal Modes**.
 _Avoid_: Uninstall, delete
 
 **Removal Mode**:

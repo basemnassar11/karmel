@@ -15,7 +15,7 @@ import sys
 from karmel.backends.apt import AptBackend
 from karmel.backends.flatpak import FlatpakBackend
 from karmel.backends.snap import SnapBackend
-from karmel.core.reinstall import display_name, plan_reinstall
+from karmel.core.reinstall import display_name, entry_for_item, plan_reinstall
 from karmel.helper.protocol_reinstall import plan_from_reinstall
 from karmel.history import HISTORY_PATH, read_history
 
@@ -25,12 +25,21 @@ BACKENDS = {"apt": AptBackend, "snap": SnapBackend, "flatpak": FlatpakBackend}
 def main(argv: list[str]) -> int:
     source, item, plan_file = argv[1:4]
     restore = "--restore" in argv[4:]
-    removals = [e for e in read_history(HISTORY_PATH)
-                if e.kind == "remove" and e.status == "done" and e.source == source and display_name(e) == item]
-    if not removals:
+    candidates = []
+    for e in read_history(HISTORY_PATH):
+        if e.kind != "remove" or e.status != "done":
+            continue
+        if e.source == source and display_name(e) == item:
+            candidates.append(e)
+        elif e.source == "multi":
+            for raw in e.items:
+                scoped = entry_for_item(e, raw)
+                if scoped.source == source and display_name(scoped) == item:
+                    candidates.append(scoped)
+    if not candidates:
         print(f"the History has no finished removal of {item}", file=sys.stderr)
         return 1
-    preview = plan_reinstall(removals[-1], BACKENDS[source]())
+    preview = plan_reinstall(candidates[-1], BACKENDS[source]())
     if preview.refused:
         print(f"the Preview refuses: {preview.refused}", file=sys.stderr)
         return 1

@@ -13,15 +13,40 @@ from karmel.ui.dialog_pages import set_accessible_label
 from karmel.ui.row_text import describe, trust_icon
 
 
-def build_row_factory(on_remove: Callable[[InstalledItem], None]) -> Gtk.SignalListItemFactory:
+def build_row_factory(
+    on_remove: Callable[[InstalledItem], None],
+    is_selection_mode: Callable[[], bool] = lambda: False,
+    is_checked: Callable[[InstalledItem], bool] = lambda _i: False,
+    notifier=None,
+) -> Gtk.SignalListItemFactory:
     """Create the list-item factory for Karmel's virtualized inventory Gtk.ListView."""
     factory = Gtk.SignalListItemFactory()
-    factory.connect("setup", _setup_row, on_remove)
-    factory.connect("bind", _bind_row)
+    factory.connect("setup", _setup_row, on_remove, is_selection_mode, is_checked, notifier)
+    factory.connect("bind", _bind_row, is_selection_mode, is_checked)
+    factory.connect("unbind", _unbind_row)
     return factory
 
 
-def _setup_row(_factory, list_item: Gtk.ListItem, on_remove: Callable[[InstalledItem], None]) -> None:
+def _sync_selection_ui(list_item: Gtk.ListItem, is_selection_mode, is_checked) -> None:
+    item = getattr(list_item, "_karmel_item", None)
+    row = list_item.get_child()
+    if item is None or row is None:
+        return
+    check = row.get_first_child()
+    remove = row.get_last_child()
+    selecting = is_selection_mode()
+    check.set_visible(selecting)
+    check.set_active(is_checked(item) if selecting else False)
+    remove.set_visible(not selecting)
+
+
+def _setup_row(
+    _factory, list_item: Gtk.ListItem, on_remove: Callable[[InstalledItem], None],
+    is_selection_mode, is_checked, notifier,
+) -> None:
+    check = Gtk.CheckButton(
+        valign=Gtk.Align.CENTER, can_target=False, can_focus=False, visible=False,
+    )
     icon = Gtk.Image(pixel_size=32, valign=Gtk.Align.CENTER)
 
     title = Gtk.Label(
@@ -65,21 +90,27 @@ def _setup_row(_factory, list_item: Gtk.ListItem, on_remove: Callable[[Installed
     ))
 
     row = Gtk.Box(spacing=12, margin_top=10, margin_bottom=10, margin_start=12, margin_end=12)
+    row.append(check)
     row.append(icon)
     row.append(text)
     row.append(meta)
     row.append(remove)
     list_item.set_child(row)
+    if notifier is not None:
+        list_item._karmel_sig = notifier.connect(
+            "changed", lambda _n: _sync_selection_ui(list_item, is_selection_mode, is_checked),
+        )
 
 
-def _bind_row(_factory, list_item: Gtk.ListItem) -> None:
+def _bind_row(_factory, list_item: Gtk.ListItem, is_selection_mode, is_checked) -> None:
     obj = list_item.get_item()
     if obj is None:
         return
     item = obj.item
     list_item._karmel_item = item
     row = list_item.get_child()
-    icon = row.get_first_child()
+    check = row.get_first_child()
+    icon = check.get_next_sibling()
     text = icon.get_next_sibling()
     meta = text.get_next_sibling()
     remove = meta.get_next_sibling()
@@ -98,3 +129,8 @@ def _bind_row(_factory, list_item: Gtk.ListItem) -> None:
     action_label = _("Preview removal of {name}").format(name=item.name)
     remove.set_tooltip_text(action_label)
     set_accessible_label(remove, action_label)
+    _sync_selection_ui(list_item, is_selection_mode, is_checked)
+
+
+def _unbind_row(_factory, list_item: Gtk.ListItem) -> None:
+    list_item._karmel_item = None

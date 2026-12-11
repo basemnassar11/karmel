@@ -145,6 +145,19 @@ class FlatpakBackend(SourceBackend):
         return tuple(self._item(inst, r, catalogs)
                      for r in inst.list_unused_refs_with_options(None, None, options))
 
+    def unused_refs_for(self, refs: list[str] | tuple[str, ...], *, per_user: bool) -> tuple[InstalledItem, ...]:
+        """Unused refs in the installation of `per_user`, excluding all `refs` together."""
+        if not refs:
+            return ()
+        catalogs = self._catalogs()
+        options = GLib.Variant("a{sv}", {"exclude-refs": GLib.Variant("as", list(refs))})
+        found: list[InstalledItem] = []
+        for inst in self._installations():
+            if inst.get_is_user() == per_user:
+                for r in inst.list_unused_refs_with_options(None, None, options):
+                    found.append(self._item(inst, r, catalogs))
+        return tuple(found)
+
     def unused_items(self) -> tuple[InstalledItem, ...]:
         """Every unused runtime and extension in every installation this backend sees (standalone
         cleanup); each item's flatpak facts say which installation it is in."""

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from karmel.core.reinstall import blocked_reason, refusal
+from karmel.core.reinstall import blocked_reason, entry_for_item, refusal
 from karmel.helper.plan import Plan
 from karmel.helper.plan_fields import PlanRejected
 from karmel.history import HistoryEntry, history_path, read_history
@@ -20,13 +20,17 @@ _CONFINEMENTS = ("strict", "classic", "devmode")
 def removal_record(plan: Plan, test_root: Path | None) -> HistoryEntry:
     """The finished removal the plan names, which must be of exactly this item from this Source."""
     entry = next((e for e in read_history(history_path(test_root)) if e.id == plan.history), None)
-    if entry is None or entry.source != plan.source or entry.items != plan.items:
+    if entry is None:
         raise PlanRejected("The History has no such removal, so there is nothing to reinstall.")
-    if reason := blocked_reason(entry):
+    item_name = plan.items[0]
+    scoped = entry_for_item(entry, item_name) if entry.source == "multi" else entry
+    if scoped.source != plan.source or scoped.items != plan.items:
+        raise PlanRejected("The History has no such removal, so there is nothing to reinstall.")
+    if reason := blocked_reason(entry, item_name if entry.source == "multi" else None):
         raise PlanRejected(reason)
-    if plan.source == "flatpak" and bool(entry.details.get("per_user")) != plan.per_user:
+    if plan.source == "flatpak" and bool(scoped.details.get("per_user")) != plan.per_user:
         raise PlanRejected("The plan names a different Flatpak installation from the one it was removed from.")
-    return entry
+    return scoped
 
 
 def reinstall_details(entry: HistoryEntry) -> dict:

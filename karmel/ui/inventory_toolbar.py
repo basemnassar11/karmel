@@ -22,6 +22,9 @@ class HeaderWidgets:
     cleanup_label: Gtk.Label
     history_icon: Gtk.Image
     history_label: Gtk.Label
+    select_toggle: Gtk.ToggleButton
+    select_icon: Gtk.Image
+    select_label: Gtk.Label
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,7 @@ def build_header(
     has_preferences: bool,
     on_cleanup: Callable[[], None],
     on_history: Callable[[], None],
+    on_toggle_select: Callable[[bool], None] | None = None,
 ) -> HeaderWidgets:
     """Build the inventory pane's Adw.HeaderBar with responsive action buttons."""
     title = Adw.WindowTitle(title=_("Karmel"), subtitle=_("Scanning…"))
@@ -72,6 +76,16 @@ def build_header(
     )
     header.pack_start(history)
 
+    select_icon = Gtk.Image(icon_name="object-select-symbolic", visible=False)
+    select_label = Gtk.Label(label=_("Select"))
+    select_box = Gtk.Box(spacing=6)
+    select_box.append(select_icon)
+    select_box.append(select_label)
+    select_toggle = Gtk.ToggleButton(child=select_box, tooltip_text=_("Select multiple items"))
+    set_accessible_label(select_toggle, _("Select multiple items"))
+    if on_toggle_select is not None:
+        select_toggle.connect("toggled", lambda b: on_toggle_select(b.get_active()))
+
     menu = Gio.Menu()
     menu.append(_("Show system packages"), "win.show-system")
     menu.append(_("Scan again"), "win.rescan")
@@ -84,6 +98,7 @@ def build_header(
     )
     set_accessible_label(menu_btn, _("Main menu"))
     header.pack_end(menu_btn)
+    header.pack_end(select_toggle)
     return HeaderWidgets(
         bar=header,
         title=title,
@@ -91,6 +106,9 @@ def build_header(
         cleanup_label=cleanup_label,
         history_icon=history_icon,
         history_label=history_label,
+        select_toggle=select_toggle,
+        select_icon=select_icon,
+        select_label=select_label,
     )
 
 
@@ -155,3 +173,40 @@ def build_toolbar(on_change: Callable[[], None]) -> ToolbarWidgets:
         filter_row=filter_row,
         status_label=status_label,
     )
+
+
+def build_scanning_page(on_cancel: Callable[[], None]) -> tuple[Gtk.Widget, Gtk.ProgressBar]:
+    """Build the full-window progress page shown while scanning installed software."""
+    progress = Gtk.ProgressBar(
+        show_text=True, text=_("Scanning installed software…"),
+        ellipsize=Pango.EllipsizeMode.END,
+    )
+    heading = Gtk.Label(label=_("Scanning Installed Software"))
+    heading.add_css_class("title-2")
+    sub = Gtk.Label(
+        label=_("Reading APT, Snap, Flatpak, AppImages, and Manual Installs…"),
+        wrap=True, justify=Gtk.Justification.CENTER,
+    )
+    sub.add_css_class("dim-label")
+    cancel = Gtk.Button(label=_("Cancel"), halign=Gtk.Align.CENTER)
+    cancel.add_css_class("pill")
+    cancel.connect("clicked", lambda _b: on_cancel())
+
+    box = Gtk.Box(
+        orientation=Gtk.Orientation.VERTICAL, spacing=12,
+        valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER,
+    )
+    for widget in (heading, sub, progress, cancel):
+        box.append(widget)
+    return Adw.Clamp(maximum_size=420, child=box, margin_start=24, margin_end=24), progress
+
+
+def build_message_page(on_scan_again: Callable[[], None]) -> Adw.StatusPage:
+    """Build the status page shown when a scan is cancelled or fails."""
+    page = Adw.StatusPage(icon_name="dialog-warning-symbolic")
+    again = Gtk.Button(label=_("Scan again"), halign=Gtk.Align.CENTER)
+    again.add_css_class("suggested-action")
+    again.add_css_class("pill")
+    again.connect("clicked", lambda _b: on_scan_again())
+    page.set_child(again)
+    return page

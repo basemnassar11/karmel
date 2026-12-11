@@ -10,17 +10,33 @@ from __future__ import annotations
 import hashlib
 import json
 
+from collections.abc import Sequence
+
 from karmel.core.model import CleanupKind, InstalledItem, RemovalMode
 
 
-def fingerprint(item: InstalledItem, mode: RemovalMode, result) -> str:
+def _item_key(item: InstalledItem) -> str:
+    if item.flatpak:
+        return item.flatpak.ref
+    if item.file_facts:
+        return item.file_facts.path
+    return item.name
+
+
+def fingerprint(item: InstalledItem | Sequence[InstalledItem], mode: RemovalMode, result) -> str:
     """result: a Simulation or a Preview (anything with the removal-set fields)."""
 
     def named(items):
         return sorted([i.name, i.version] for i in items)
 
+    selected = (item,) if isinstance(item, InstalledItem) else tuple(item)
+    item_fact = (
+        {"item": [selected[0].name, selected[0].version]}
+        if len(selected) == 1
+        else {"items": sorted([i.source.wire, _item_key(i), i.version] for i in selected)}
+    )
     facts = {
-        "item": [item.name, item.version],
+        **item_fact,
         "mode": mode.name,
         "orphaned": named(result.orphaned_dependencies),
         "kept": named(result.kept_dependencies),

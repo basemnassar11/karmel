@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from karmel.core.model import (
-    CleanupEntry, CleanupKind, CleanupStep, LeftoverEntry, Preview,
+    CleanupEntry, CleanupKind, CleanupStep, InstalledItem, LeftoverEntry, Preview,
 )
 from karmel.i18n import _
 from karmel.ui.row_text import format_size
 
+SELECTED_HEADING = _("Selected items")
 ORPHANS_HEADING = _("Removed along with it")
 DEPENDENTS_HEADING = _("These apps will also be removed")
 LEFTOVERS_HEADING = _("Leftover User Data")
@@ -33,13 +35,23 @@ class ConfirmText:
     reason: str
 
 
+def preview_header(items: Sequence[InstalledItem]) -> tuple[str, str]:
+    """Title and subtitle for the Preview dialog header."""
+    if len(items) == 1:
+        return items[0].name, items[0].source.label
+    sources = ", ".join(dict.fromkeys(i.source.label for i in items))
+    return _("Remove {n} items").format(n=len(items)), sources
+
+
 def confirm_text(preview: Preview) -> ConfirmText:
     """The confirm button names the total; every Source can be removed."""
     if preview.refused:
-        reason = (
-            _("Karmel will not remove this: the computer needs something it would take.")
-            if preview.protected_hits else
-            _("Karmel will not remove this: other apps need it."))
+        if preview.protected_hits:
+            reason = _("Karmel will not remove this: the computer needs something it would take.")
+        elif preview.cannot_remove or preview.cannot_remove_items:
+            reason = _("Karmel will not remove this: at least one selected item cannot be removed safely.")
+        else:
+            reason = _("Karmel will not remove this: other apps need it.")
         return ConfirmText(_("Remove"), sensitive=False, reason=reason)
     n = preview.total_count
     # ponytail: two strings instead of ngettext; add ngettext when translations start.
@@ -48,12 +60,19 @@ def confirm_text(preview: Preview) -> ConfirmText:
 
 
 def refusal_lines(preview: Preview) -> list[str]:
-    """One plain-language line per Protected Item the Removal would take, or why it cannot go,
-    and one each naming what still uses the item."""
-    if preview.cannot_remove:
-        return [preview.cannot_remove]
-    lines = [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
-    if preview.used_by:
+    """One plain-language line per Protected Item, cannot-remove item, or active dependent user."""
+    lines: list[str] = []
+    if preview.cannot_remove_items:
+        for name, why in preview.cannot_remove_items:
+            lines.append(f"{name}: {why}" if len(preview.selected_items) > 1 else why)
+    elif preview.cannot_remove:
+        lines.append(preview.cannot_remove)
+    lines.extend(f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits)
+    if preview.used_by_items:
+        for name, users in preview.used_by_items:
+            lines.append(_("{name} is still used by {users}, which would stop working. Remove those first.")
+                         .format(name=name, users=", ".join(users)))
+    elif preview.used_by:
         lines.append(_("{name} is still used by {users}, which would stop working. Remove those first.")
                      .format(name=preview.item.name, users=", ".join(preview.used_by)))
     return lines

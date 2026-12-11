@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import reduce
 from operator import or_
@@ -11,6 +11,7 @@ from pathlib import Path
 from karmel.backends.apt import DESKTOP_METAPACKAGES
 from karmel.backends.base import CancelledFn, ProgressFn, SourceBackend
 from karmel.core import protected
+from karmel.core.batch_planning import plan_batch_removal
 from karmel.core.classification import is_application
 from karmel.backends.footprint import Footprint, apt_footprint, file_footprint, flatpak_footprint, snap_footprint
 from karmel.backends.left_behind import find_left_behind
@@ -24,8 +25,8 @@ from karmel.i18n import _
 
 
 def plan_removal(
-    backend: SourceBackend,
-    item: InstalledItem,
+    backend: SourceBackend | Mapping[Source, SourceBackend],
+    item: InstalledItem | Sequence[InstalledItem],
     mode: RemovalMode,
     keep: frozenset[str] = frozenset(),
     progress: ProgressFn | None = None,
@@ -36,17 +37,21 @@ def plan_removal(
     home: Path | None = None,
     system_root: Path | None = None,
 ) -> Preview:
-    """Simulate removing item; `keep` names the Orphaned Dependencies the user unticked.
-
-    The whole removal set (item, Orphaned Dependencies, Dependent Items) is checked
-    against the Protected Item rules; any hit refuses the Removal (Preview.refused).
-    Changes nothing. Re-plan with a new `keep` on every tick change.
-    With a home folder, the Preview also offers the item's Leftover User Data (read-only);
-    `inventory` is every Installed Item, so a folder two items claim is not offered.
-    With a system root ("/" on a real machine), every Source also gets the Left-behind
-    Entries Cleanup Step: all that are dangling now, in system locations and under home.
-    Raises SimulationCancelled when cancelled() turns true.
-    """
+    """Simulate removing one or more items; `keep` names Orphaned Dependencies the user unticked."""
+    if not isinstance(item, InstalledItem):
+        return plan_batch_removal(
+            backend, item, mode, keep, progress, cancelled,
+            machine=machine, inventory=inventory, home=home, system_root=system_root,
+            apt_cleanup_steps_fn=apt_cleanup_steps,
+            snap_cleanup_steps_fn=snap_cleanup_steps,
+            flatpak_cleanup_steps_fn=flatpak_cleanup_steps,
+            file_cleanup_steps_fn=_file_cleanup_steps,
+            left_behind_step_fn=left_behind_step,
+            metapackage_warning_fn=_metapackage_warning,
+            snap_data_warning_fn=_snap_data_warning,
+        )
+    if isinstance(backend, Mapping):
+        backend = backend[item.source]
     sim = backend.simulate(item, mode, keep, progress, cancelled)
     warnings: tuple[str, ...] = ()
     if item.source is Source.APT and item.name in DESKTOP_METAPACKAGES:

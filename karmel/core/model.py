@@ -350,6 +350,7 @@ class Preview:
     kept_dependencies: tuple[InstalledItem, ...]
     dependent_items: tuple[InstalledItem, ...]
     space_freed: int
+    items: tuple[InstalledItem, ...] = ()
     protected_hits: tuple[ProtectedHit, ...] = ()
     warnings: tuple[str, ...] = ()
     leftover_user_data: tuple[LeftoverEntry, ...] = ()
@@ -357,12 +358,22 @@ class Preview:
     cleanup_files: tuple[FileRemoval, ...] = ()
     refresh_caches: bool = False
     cannot_remove: str = ""
+    cannot_remove_items: tuple[tuple[str, str], ...] = ()
     used_by: tuple[str, ...] = ()
+    used_by_items: tuple[tuple[str, tuple[str, ...]], ...] = ()
     cleanup_steps: tuple[CleanupStep, ...] = ()
 
     @property
+    def selected_items(self) -> tuple[InstalledItem, ...]:
+        """All Installed Items chosen for Removal (one or more)."""
+        return self.items or (self.item,)
+
+    @property
     def refused(self) -> bool:
-        return bool(self.protected_hits or self.used_by or self.cannot_remove)
+        return bool(
+            self.protected_hits or self.used_by or self.used_by_items
+            or self.cannot_remove or self.cannot_remove_items
+        )
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:
@@ -376,5 +387,5 @@ class Preview:
 
     @property
     def total_count(self) -> int:
-        """Everything the confirm button names: the item, its orphans and its dependents."""
-        return 1 + len(self.orphaned_dependencies) + len(self.dependent_items)
+        """Everything the confirm button names: the items, their orphans and their dependents."""
+        return len(self.selected_items) + len(self.orphaned_dependencies) + len(self.dependent_items)

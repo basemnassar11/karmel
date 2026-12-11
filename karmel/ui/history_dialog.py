@@ -7,10 +7,11 @@ from pathlib import Path
 
 from gi.repository import Adw, Gtk
 
+from karmel.core.reinstall import entry_for_item
 from karmel.history import HISTORY_PATH, HistoryEntry, read_history
 from karmel.i18n import _
 from karmel.ui.dialog_pages import plain_action_row, plain_expander_row, set_accessible_label
-from karmel.ui.history_text import EMPTY_TEXT, describe_entry
+from karmel.ui.history_text import EMPTY_TEXT, describe_entry, describe_entry_items
 from karmel.ui.reinstall_dialog import ReinstallDialog
 
 
@@ -51,6 +52,15 @@ class HistoryDialog(Adw.Dialog):
             )
             for line in text.details:
                 row.add_row(plain_action_row(line, title_lines=0))
+            for sub in describe_entry_items(entry):
+                sub_sub = sub.source_label if sub.reinstallable else f"{sub.source_label} · {sub.blocked_reason}"
+                sub_row = plain_action_row(sub.label, sub_sub, title_lines=0, subtitle_lines=0)
+                if sub.reinstallable:
+                    btn = Gtk.Button(label=_("Reinstall…"), valign=Gtk.Align.CENTER)
+                    set_accessible_label(btn, _("Reinstall {name}").format(name=sub.label))
+                    btn.connect("clicked", self._reinstall, entry_for_item(entry, sub.item))
+                    sub_row.add_suffix(btn)
+                row.add_row(sub_row)
             if text.reinstallable:
                 button = Gtk.Button(label=_("Reinstall…"), valign=Gtk.Align.CENTER)
                 items_label = ", ".join(entry.items) or _("Unknown item")

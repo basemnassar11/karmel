@@ -12,6 +12,7 @@ import re
 from karmel.core.model import CleanupKind, LeftBehindKind
 
 MAX_KEPT = 500
+MAX_ITEMS = 500
 MAX_USER_DATA = 50  # ticked Leftover User Data folders in one plan
 MAX_CLEANUP_FILES = 100  # launchers, autostart entries and icons in one plan
 MAX_OLD_REVISIONS = 1000
@@ -26,6 +27,7 @@ FILE_STEPS = (CleanupKind.LAUNCHERS_AND_ICONS.name.lower(),)
 FLATPAK_STEPS = (CleanupKind.UNUSED_RUNTIMES.name.lower(),)
 STEPS = {source: (*steps, LEFT_BEHIND_STEP) for source, steps in {
     "apt": APT_STEPS, "snap": SNAP_STEPS, "flatpak": FLATPAK_STEPS, "appimage": FILE_STEPS, "manual": FILE_STEPS,
+    "multi": (*APT_STEPS, *SNAP_STEPS, *FLATPAK_STEPS, *FILE_STEPS),
     # "Clean up system" (action cleanup): every Source's steps in one plan, whose source is "system"
     "system": (*APT_STEPS, *SNAP_STEPS, *FLATPAK_STEPS)}.items()}
 
@@ -145,4 +147,34 @@ def _names(value, field: str, limit: int = 1, snap: bool = False) -> tuple[str, 
     if len(set(value)) != len(value):
         raise PlanRejected(f"The plan's {field} repeats a package name.")
     return tuple(value)
+
+
+def _targets(value, raw_items, valid_sources: tuple[str, ...]) -> tuple[tuple[str, str, bool], ...]:
+    """Validate multi-item targets: [[source, id_or_path, per_user], ...]."""
+    if not isinstance(value, list) or not (2 <= len(value) <= MAX_ITEMS):
+        raise PlanRejected("A multi-item removal must name at least two items.")
+    if not isinstance(raw_items, list) or len(raw_items) != len(value):
+        raise PlanRejected("The plan's items do not match its targets.")
+    targets: list[tuple[str, str, bool]] = []
+    for entry, item_id in zip(value, raw_items):
+        if not (isinstance(entry, list) and len(entry) == 3 and isinstance(entry[0], str)
+                and isinstance(entry[1], str) and isinstance(entry[2], bool)):
+            raise PlanRejected("The plan's targets are malformed.")
+        src, ident, per_user = entry
+        if src not in valid_sources or ident != item_id:
+            raise PlanRejected("The plan's targets do not match its items.")
+        if src != "flatpak" and per_user:
+            raise PlanRejected("Only a Flatpak target may set per_user.")
+        if src == "apt" and not NAME_RE.fullmatch(ident):
+            raise PlanRejected("The plan's targets contain an invalid APT package name.")
+        elif src == "snap" and not SNAP_NAME_RE.fullmatch(ident):
+            raise PlanRejected("The plan's targets contain an invalid snap name.")
+        elif src == "flatpak" and not REF_RE.fullmatch(ident):
+            raise PlanRejected("The plan's targets contain an invalid Flatpak ref.")
+        elif src in ("appimage", "manual"):
+            _paths([ident], "targets", limit=1)
+        targets.append((src, ident, per_user))
+    if len(set(targets)) != len(targets):
+        raise PlanRejected("The plan's targets repeat an item.")
+    return tuple(targets)
 

@@ -2,14 +2,44 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from gi.repository import GLib
 
 from karmel.core.browse import SortKey
-from karmel.core.model import InstalledItem
+from karmel.core.model import InstalledItem, Source
 from karmel.i18n import _
 from karmel.ui.row_text import details as trust_details, format_size, short_path
+
+
+@dataclass(frozen=True)
+class SelectionSummary:
+    title: str
+    subtitle: str
+    by_source: tuple[tuple[str, str], ...]
+
+
+def selection_summary(items: Sequence[InstalledItem]) -> SelectionSummary:
+    """Summary text for the Details pane when Selection Mode is active."""
+    n = len(items)
+    if n == 0:
+        title = _("No items selected")
+    elif n == 1:
+        title = _("1 item selected")
+    else:
+        title = _("{n} items selected").format(n=n)
+    total = sum(max(i.installed_size, 0) for i in items)
+    subtitle = _("{size} total").format(size=format_size(total))
+    counts: dict[Source, int] = {}
+    for item in items:
+        counts[item.source] = counts.get(item.source, 0) + 1
+    by_source = tuple(
+        (src.label, _("1 item") if counts[src] == 1 else _("{n} items").format(n=counts[src]))
+        for src in Source if src in counts
+    )
+    return SelectionSummary(title, subtitle, by_source)
 
 
 def date_label() -> str:

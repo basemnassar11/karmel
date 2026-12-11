@@ -23,6 +23,7 @@ from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import RemovalMode
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
+from karmel.helper.batch_remove import remove_batch
 from karmel.helper.channel import Channel
 from karmel.helper.cleanup import previewed_sets, run_steps
 from karmel.helper.file_items import TEST_TOOLS_VAR, remove_files
@@ -127,6 +128,9 @@ def _dispatch(run: Run, mode: RunMode) -> Exit:
         return system_cleanup(run)
     if plan.action == "reinstall":
         return reinstall(run)
+    if plan.source == "multi":
+        tools = Path(environ[TEST_TOOLS_VAR]) if mode.test_root and TEST_TOOLS_VAR in environ else Path("/usr/bin")
+        return remove_batch(run, tools)
     if plan.source == "snap":
         return remove_snap(run)
     if plan.source == "flatpak":

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from karmel.core.model import InstalledItem
 from karmel.i18n import _
-from karmel.ui.details_text import overview_facts
+from karmel.ui.details_text import overview_facts, selection_summary
 from karmel.ui.dialog_pages import plain_action_row, set_accessible_label
 from karmel.ui.row_text import (
     TRUST_NOTE, details as trust_details, format_size, item_fallback_icon, trust_icon,
@@ -44,6 +44,7 @@ class DetailsPane(Adw.Bin):
         self._stack = Gtk.Stack()
         self._stack.add_named(self._build_empty_page(), "empty")
         self._stack.add_named(self._build_details_page(), "details")
+        self._stack.add_named(self._build_selection_page(), "selection")
         self._stack.set_visible_child_name("empty")
 
         view = Adw.ToolbarView()
@@ -111,6 +112,50 @@ class DetailsPane(Adw.Bin):
         self._page = Adw.PreferencesPage()
         self._page.add(hero_group)
         return self._page
+
+    def _build_selection_page(self) -> Gtk.Widget:
+        self._sel_title = Gtk.Label(halign=Gtk.Align.START, wrap=True)
+        self._sel_title.add_css_class("title-3")
+        self._sel_sub = Gtk.Label(halign=Gtk.Align.START, wrap=True)
+        self._sel_sub.add_css_class("dim-label")
+        self._sel_sub.add_css_class("caption")
+        self._sel_remove_cb: Callable[[], None] = lambda: None
+        self._sel_remove_btn = Gtk.Button(label=_("Remove…"), halign=Gtk.Align.START)
+        self._sel_remove_btn.add_css_class("pill")
+        self._sel_remove_btn.add_css_class("destructive-action")
+        self._sel_remove_btn.connect("clicked", lambda _b: self._sel_remove_cb())
+
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                       margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
+        hero.append(self._sel_title)
+        hero.append(self._sel_sub)
+        hero.append(self._sel_remove_btn)
+        hero_group = Adw.PreferencesGroup()
+        hero_group.add(Gtk.ListBoxRow(child=hero, activatable=False, selectable=False))
+
+        self._sel_sources = Adw.PreferencesGroup(title=GLib.markup_escape_text(_("By source")))
+        self._sel_source_rows: list[Adw.ActionRow] = []
+        self._sel_page = Adw.PreferencesPage()
+        self._sel_page.add(hero_group)
+        self._sel_page.add(self._sel_sources)
+        return self._sel_page
+
+    def show_selection(self, items: Sequence[InstalledItem], on_remove: Callable[[], None]) -> None:
+        """Show the Selection Mode summary (count, total size, per-Source breakdown, Remove trigger)."""
+        self._sel_remove_cb = on_remove
+        summary = selection_summary(items)
+        self._sel_title.set_label(summary.title)
+        self._sel_sub.set_label(summary.subtitle)
+        self._sel_remove_btn.set_sensitive(bool(items))
+        for row in self._sel_source_rows:
+            self._sel_sources.remove(row)
+        self._sel_source_rows = []
+        for src_label, count_label in summary.by_source:
+            row = plain_action_row(src_label, count_label)
+            self._sel_sources.add(row)
+            self._sel_source_rows.append(row)
+        self._sel_sources.set_visible(bool(summary.by_source))
+        self._stack.set_visible_child_name("selection")
 
     def show_item(self, item: InstalledItem | None) -> None:
         self._item = item

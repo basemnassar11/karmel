@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -147,13 +148,26 @@ class AptBackend(SourceBackend):
         progress: ProgressFn | None = None,
         cancelled: CancelledFn | None = None,
     ) -> Simulation:
-        """Run apt's own resolver in memory: nothing on disk changes.
+        """Run apt's own resolver in memory for one Installed Item."""
+        return self.simulate_many((item,), mode, keep, progress, cancelled)
+
+    def simulate_many(
+        self,
+        items: Sequence[InstalledItem],
+        mode: RemovalMode,
+        keep: frozenset[str] = frozenset(),
+        progress: ProgressFn | None = None,
+        cancelled: CancelledFn | None = None,
+    ) -> Simulation:
+        """Run apt's own resolver in memory for one or more APT items: nothing on disk changes.
 
         ponytail: opens a fresh Cache per call (about half a second on a real
         system) so every re-plan starts clean; keep one open if that gets slow.
-        An Essential package that needs the item is reported as a Dependent Item,
+        An Essential package that needs one of the items is reported as a Dependent Item,
         which the core then refuses as a Protected Item.
         """
+        if not items:
+            return Simulation()
         steps = 4
 
         def step(n: int) -> None:
@@ -171,30 +185,32 @@ class AptBackend(SourceBackend):
         leftover_config = [p for p in cache if p._pkg.current_state == apt_pkg.CURSTATE_CONFIG_FILES]
         step(2)
 
-        candidates = self.removal_set(cache, item.name, purge, unused_before)
+        names = [i.name for i in items]
+        requested = set(names)
+        candidates = self.removal_set(cache, names, purge, unused_before)
         orphan_names = {p.name for p in candidates[1]}
         cache.clear()
         step(3)
         # Keep an orphan the user unticked; a Desktop Metapackage also keeps what it pulled in that others use.
-        wanted = self._dependency_names(cache, item.name) if item.name in DESKTOP_METAPACKAGES else set()
-        kept = {n for n in keep if n in orphan_names or n in wanted}
+        wanted = set().union(*(self._dependency_names(cache, n) for n in names if n in DESKTOP_METAPACKAGES))
+        kept = {n for n in keep if (n in orphan_names or n in wanted) and n not in requested}
         for name in kept:
             cache[name].mark_auto(False)
-        dependents, orphans = self.removal_set(cache, item.name, purge, unused_before)
+        dependents, orphans = self.removal_set(cache, names, purge, unused_before)
         freed = -cache.required_space
         step(4)
 
-        def items(pkgs):
+        def to_items(pkgs):
             return tuple(self._item(p, initial) for p in sorted(pkgs, key=lambda p: p.name))
 
         return Simulation(
-            orphaned_dependencies=items(orphans),
-            kept_dependencies=items(cache[n] for n in kept),
-            dependent_items=items(dependents),
+            orphaned_dependencies=to_items(orphans),
+            kept_dependencies=to_items(cache[n] for n in kept),
+            dependent_items=to_items(dependents),
             space_freed=freed,
             # What autoremove still finds once this Removal is done: never its own packages.
-            unused_packages=items(
-                cache[n] for n in unused_before - {item.name} - {p.name for p in dependents}),
+            unused_packages=to_items(
+                cache[n] for n in unused_before - requested - {p.name for p in dependents}),
             leftover_config=tuple(
                 self._rc_item(p) for p in sorted(leftover_config, key=lambda p: p.name)),
             cached_files=self._cached_files(),
@@ -245,21 +261,24 @@ class AptBackend(SourceBackend):
         return frozenset(self._dependency_names(apt.Cache(rootdir=rootdir, memonly=True), item.name))
 
     @staticmethod
-    def removal_set(cache, name, purge, unused_before):
-        """Mark name for removal; return (dependents dragged along, orphans)."""
+    def removal_set(cache, names, purge, unused_before):
+        """Mark names for removal; return (dependents dragged along, orphans)."""
+        requested = {names} if isinstance(names, str) else set(names)
         try:
             with cache.actiongroup():
-                cache[name].mark_delete(auto_fix=True, purge=purge)
+                for name in sorted(requested):
+                    cache[name].mark_delete(auto_fix=True, purge=purge)
         except apt_pkg.Error:
-            # The resolver refuses to remove an Essential package that needs name.
+            # The resolver refuses to remove an Essential package that needs one of them.
             # Walk the breakage ourselves so the Preview can name what is in the way.
             cache.clear()
             with cache.actiongroup():
-                cache[name].mark_delete(auto_fix=False, purge=purge)
+                for name in sorted(requested):
+                    cache[name].mark_delete(auto_fix=False, purge=purge)
                 while broken := [p for p in cache if p.is_inst_broken and not p.marked_delete]:
                     for p in broken:
                         p.mark_delete(auto_fix=False, purge=purge)
-        dependents = [p for p in cache.get_changes() if p.marked_delete and p.name != name]
+        dependents = [p for p in cache.get_changes() if p.marked_delete and p.name not in requested]
         orphans = []
         while True:  # mark_delete does not cascade autoremove, so do it until nothing new
             fresh = [

@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import apt
@@ -67,15 +67,15 @@ class AptSystem:
         subprocess.run([APT_MARK, "manual", "--", *names], check=True, capture_output=True,
                        timeout=120, stdin=subprocess.DEVNULL)
 
-    def marked_for_removal(self, name: str, purge: bool) -> tuple[apt.Cache, set[str]]:
-        """A fresh cache with name and everything it takes along marked for removal."""
+    def marked_for_removal(self, name: str | Sequence[str], purge: bool) -> tuple[apt.Cache, set[str]]:
+        """A fresh cache with name(s) and everything taken along marked for removal."""
         real = str(self.root) == "/"
         cache = apt.Cache() if real else apt.Cache(rootdir=str(self.root), memonly=True)
         unused_before = {p.name for p in cache if p.is_installed and p.is_auto_removable}
         AptBackend.removal_set(cache, name, purge, unused_before)
         return cache, {p.name for p in cache.get_changes() if p.marked_delete}
 
-    def remove(self, name: str, purge: bool, expected: set[str],
+    def remove(self, name: str | Sequence[str], purge: bool, expected: set[str],
                progress: Callable[[int, int], None]) -> None:
         """Remove exactly the previewed set. Raises NotStarted if the marks differ."""
         cache, marked = self.marked_for_removal(name, purge)
@@ -254,7 +254,7 @@ class FixtureSystem(AptSystem):
         kept = [s for s in stanzas(path) if _field(s, "Package") not in names]
         path.write_text("".join(s + "\n\n" for s in kept))
 
-    def remove(self, name: str, purge: bool, expected: set[str],
+    def remove(self, name: str | Sequence[str], purge: bool, expected: set[str],
                progress: Callable[[int, int], None]) -> None:
         if self._behaviour == "does-nothing":
             return
@@ -262,7 +262,7 @@ class FixtureSystem(AptSystem):
             time.sleep(60)
         path = self.root / "var/lib/dpkg/status"
         if self._behaviour in ("stops-part-way", "dies-mid-package"):
-            expected = {name}
+            expected = {name} if isinstance(name, str) else {name[0]}
         out = []
         for stanza in stanzas(path):
             if _field(stanza, "Package") not in expected:
@@ -274,8 +274,8 @@ class FixtureSystem(AptSystem):
         path.write_text("".join(s + "\n\n" for s in out))
         if self._behaviour in ("stops-part-way", "dies-mid-package"):
             raise RuntimeError("dpkg was interrupted")
-        if not purge:
-            self._delete_files(name)
+        for pkg in expected:
+            self._delete_files(pkg)
         progress(100, 100)
 
     def _delete_files(self, name: str) -> None:
@@ -293,7 +293,7 @@ class FixtureSystem(AptSystem):
             target = self.root / line.lstrip("/")
             if line not in kept and (target.is_symlink() or target.is_file()):
                 target.unlink()
-        if listed:
+        if any(listed):
             (info / f"{name}.list").write_text("".join(f"{line}\n" for line in listed if line in kept))
 
     def remove_unused(self, expected: set[str], progress: Callable[[int, int], None]) -> None:
