@@ -105,9 +105,8 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
     except LookupError:
         return {"status": "refused", "message": f"{ref} is not installed."}
     sim = backend.simulate(item, plan.mode)
-    if sim.in_use_by:  # also libflatpak's own guard, but name the apps before anything is tried
-        users = ", ".join(sorted(i.name for i in sim.in_use_by))
-        return {"status": "refused", "message": f"{item.name} is still used by {users}."}
+    if sim.used_by:  # also libflatpak's own guard, but name the apps before anything is tried
+        return {"status": "refused", "message": f"{item.name} is still used by {', '.join(sim.used_by)}."}
     if protected.check((item,), machine):
         return {"status": "refused", "message": f"This would remove something the computer needs: {item.name}."}
     if fingerprint(item, plan.mode, sim) != plan.fingerprint:

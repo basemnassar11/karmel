@@ -133,7 +133,8 @@ class FlatpakBackend(SourceBackend):
         catalogs = self._catalogs()
         users = [self._item(inst, r, catalogs) for r in _apps_using(inst, ref)]
         return Simulation(
-            space_freed=item.installed_size, in_use_by=tuple(users),
+            space_freed=item.installed_size,
+            used_by=tuple(sorted({i.name for i in users})),
             unused_refs=self._unused_refs(inst, ref, catalogs))
 
     def _unused_refs(self, inst, removed, catalogs) -> tuple[InstalledItem, ...]:

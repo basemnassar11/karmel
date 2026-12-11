@@ -45,7 +45,7 @@ def test_a_runtime_still_used_by_apps_is_refused_naming_them():
     p = preview([system], PLATFORM)
 
     assert p.refused
-    assert names(p.in_use_by) == ["a.One", "a.Two"]
+    assert p.used_by == ("a.One", "a.Two")
 
 
 def test_a_runtime_no_app_uses_can_be_removed():
@@ -53,7 +53,7 @@ def test_a_runtime_no_app_uses_can_be_removed():
                          runtime("org.gnome.Platform"))], PLATFORM)
 
     assert not p.refused
-    assert p.in_use_by == ()
+    assert p.used_by == ()
 
 
 def test_only_apps_in_the_same_installation_count_as_users():
@@ -72,7 +72,7 @@ def test_an_extension_of_a_runtime_an_app_uses_is_refused_naming_the_app():
 
     p = preview([system], f"{PLATFORM}.GL.default")
 
-    assert names(p.in_use_by) == ["a.One"]
+    assert p.used_by == ("a.One",)
 
 
 def test_removing_an_app_offers_the_runtimes_nothing_else_uses_as_a_cleanup_step():
@@ -123,9 +123,8 @@ def test_app_data_appears_only_as_leftover_user_data(fs):
 
     assert [(e.path, e.size, e.ticked) for e in p.leftover_user_data] == [
         (fs.home / ".var/app/a.One", 5, True)]
-    everything = [p.orphaned_dependencies, p.dependent_items, p.in_use_by,
-                  []]
-    assert not any("a.One" in names(group) for group in everything)
+    everything = [p.orphaned_dependencies, p.dependent_items]
+    assert not any("a.One" in names(group) for group in everything) and "a.One" not in p.used_by
 
 
 GNOME = "org.gnome.Platform"
@@ -154,7 +153,7 @@ def test_an_extension_is_in_use_even_when_the_runtime_it_extends_is_not_installe
     p = preview([system], f"{GL}.default")
 
     assert p.refused
-    assert names(p.in_use_by) == ["a.Gnome"]
+    assert p.used_by == ("a.Gnome",)
 
 
 def test_that_extension_is_not_offered_as_unused_while_the_app_stays():
@@ -172,7 +171,7 @@ def test_an_extension_of_an_extension_is_followed():
                     metadata=f"[Runtime]\nname=outer\n\n[Extension {GL}.default.Inner]\n")
     system = install(gnome_app(), gnome_runtime(), outer, inner)
 
-    assert names(preview([system], f"{GL}.default.Inner").in_use_by) == ["a.Gnome"]
+    assert preview([system], f"{GL}.default.Inner").used_by == ("a.Gnome",)
 
 
 def test_an_extension_no_app_reaches_can_be_removed():

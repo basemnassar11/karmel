@@ -68,7 +68,7 @@ def remove_snap(run: Run) -> Exit:
         raise PlanRejected(f"This would remove something the computer needs: {hits[0].item.name}.")
     if sim.used_by:
         raise PlanRejected(
-            f"{name} provides content that {', '.join(sim.used_by)} use. They would stop working.")
+            f"{name} is still used by {', '.join(sim.used_by)}, which would stop working.")
     if fingerprint(item, plan.mode, sim) != plan.fingerprint or not only_disabled(plan.old_revisions, sim.old_revisions):
         return changed(channel, history)
     if channel.cancel_requested():

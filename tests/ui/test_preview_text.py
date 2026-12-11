@@ -113,11 +113,11 @@ def test_a_skipped_cleanup_step_gives_the_reason():
 
 
 def test_a_runtime_still_in_use_is_refused_naming_the_apps_that_use_it():
-    runtime = replace(preview(), item=item("org.example.Platform"), in_use_by=(item("a.One"), item("a.Two")))
+    runtime = replace(preview(), item=item("org.example.Platform"), used_by=("a.One", "a.Two"))
 
     assert confirm_text(runtime).sensitive is False
     assert refusal_lines(runtime) == [
-        "org.example.Platform is still used by a.One, a.Two. Remove those first."]
+        "org.example.Platform is still used by a.One, a.Two, which would stop working. Remove those first."]
 
 
 def test_the_unused_runtimes_step_has_its_own_title():
@@ -132,7 +132,7 @@ def test_a_snap_others_use_cannot_be_removed_and_the_refusal_names_them():
     assert used.refused and text.sensitive is False
     assert text.reason == "Karmel will not remove this: other apps need it."
     assert refusal_lines(used) == [
-        "gtk-theme provides content that bitwarden, spotify use. They would stop working."]
+        "gtk-theme is still used by bitwarden, spotify, which would stop working. Remove those first."]
 
 
 def test_cleanup_entry_row_shows_the_snap_then_its_revision_and_size():
