@@ -8,13 +8,15 @@ uses those codes (see helper/protocol.py), so both mean nothing ran.
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import json
+import os
 import subprocess
 import tempfile
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from karmel.helper.protocol import Exit, Plan, StepResult
 from karmel.i18n import _
@@ -57,6 +59,8 @@ class Outcome:
     kind: OutcomeKind
     message: str = ""
     state: str = ""  # where the system stands after a failure
+    code: str = ""  # the helper's stable reason code for `message`, which the window translates (ui/reasons.py)
+    params: dict = field(default_factory=dict)
     space_freed: int = 0
     removed: tuple[str, ...] = ()
     steps: tuple[StepResult, ...] = ()  # the Cleanup Steps that followed a Removal
@@ -66,6 +70,7 @@ class Outcome:
     restored: bool = False  # a snap Reinstall: the backup snapshot was restored
     files_trashed: tuple[str, ...] = ()  # an AppImage, launchers and icons moved to the Trash
     files_failed: tuple[str, ...] = ()  # launchers and icons it could not remove (the item itself went)
+    stopped_after: int = 0  # the user stopped it between steps: how many had finished (0: it ran to the end)
 
     @property
     def nothing_changed(self) -> bool:
@@ -92,6 +97,7 @@ class Launcher:
 
         on_event gets each JSON-line event (phase, progress) on this thread.
         """
+        plan = dataclasses.replace(plan, session=plan.session or os.environ.get("XDG_CURRENT_DESKTOP", ""))  # for the Protected Items
         argv = [self._pkexec, "--disable-internal-agent", *self._helper, plan.action]
         with tempfile.TemporaryFile() as errors:
             try:
@@ -170,9 +176,11 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
             trashed=tuple(p for p in result.get("trashed", []) if isinstance(p, str)),
             trash_failed=_paths(result.get("user_data_failed", [])),
             files_trashed=tuple(p for p in result.get("files_trashed", []) if isinstance(p, str)),
-            files_failed=_paths(result.get("files_failed", [])))
+            files_failed=_paths(result.get("files_failed", [])), stopped_after=_int(result.get("stopped_after")))
     if kind is not None and kind is not OutcomeKind.DONE and code != Exit.OK:
-        return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")))
+        return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")),
+                       code=str(result.get("reason_code", "")),
+                       params={str(k): str(v) for k, v in p.items()} if isinstance(p := result.get("reason_params"), dict) else {})
     # No result line, or one that contradicts the exit code: say what is known, not a guess.
     return Outcome(OutcomeKind.FAILED, _("The helper stopped without a clear result. {detail}").format(
         detail=detail.strip()), state=_("The state of the software is unknown. Run Repair to check it."))

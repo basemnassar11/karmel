@@ -15,9 +15,9 @@ OTHER = "https://repo.example.org/repo/"
 
 
 def flatpak(*, kind=FlatpakKind.APP, url=FLATHUB, gpg=True, verified=True, bundle=False,
-            eol=None, **perms) -> InstalledItem:
+            eol=None, runtime_eol=None, **perms) -> InstalledItem:
     facts = FlatpakFacts("app/org.example.Notes/x86_64/stable", kind, False, "flathub", url, gpg,
-                         FlatpakPermissions(**perms), eol, verified, bundle)
+                         FlatpakPermissions(**perms), eol, verified, bundle, runtime_end_of_life=runtime_eol)
     return InstalledItem("org.example.Notes", "1.0", Source.FLATPAK, 1024, True, flatpak=facts)
 
 
@@ -51,6 +51,8 @@ CASES = [
     ("ordinary permissions", dict(sockets=("wayland", "x11"), shared=("network", "ipc"),
                                   system_bus=(("org.freedesktop.login1", "talk"),)), T,
      ["Verified on Flathub"]),
+    ("runtime end of life", dict(runtime_eol="Support has ended"), L,
+     ["Verified on Flathub", "runtime it runs on has reached end of life"]),
     ("end of life", dict(eol="Replaced by org.example.Notes2"), L,
      ["Verified on Flathub", "end of life"]),
     # Combinations: the lowest level wins and every rule that applied shows.

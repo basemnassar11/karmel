@@ -1,18 +1,18 @@
 #!/bin/bash
 # Left-behind Entries are removed after a Removal, through the real pkexec and helper.
 #   karmel-vm-lb ships a unit and a program; the unit is enabled by hand (a link in /etc).
-# Before the Removal (these are what the Preview shows and the user confirms):
+# What the Preview shows and the user confirms. Dangling now:
 #   /etc/systemd/system/multi-user.target.wants/karmel-vm-gone.service   dangling link
 #   /etc/xdg/autostart/karmel-vm-gone.desktop                            Exec= a missing program
 #   ~/.config/mimeapps.list                                              names karmel-vm-gone.desktop (and karmel-vm-keep.desktop, which exists)
-# Only dangling once karmel-vm-lb is removed (the Preview cannot show them):
+# Listed as "will be left dangling by this Removal" (they point into karmel-vm-lb's own files):
 #   the enabled karmel-vm-lb.service link, ~/.config/autostart/karmel-vm-lb.desktop (Exec=/usr/bin/karmel-vm-lb)
 # Must stay:
 #   karmel-vm-masked.service, a mask (a link to /dev/null)
 #   ~/.config/autostart/karmel-vm-keep.desktop (its program exists), and the other id in mimeapps.list
-# Expect: every dangling entry is gone, the mask is still masked, the home-folder files are
-# still owned by the user (changed by the child that dropped to the user), systemd was reloaded,
-# and the result line and the History list every entry, the new ones marked as such.
+# Expect: every listed entry is gone, the mask is still masked, the home-folder autostart file is in the
+# user's Trash (moved by the child that dropped to the user, never deleted) and mimeapps.list is still
+# owned by the user, systemd was reloaded, and the result line and the History list every entry.
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 USER_NAME=karmel-test
@@ -62,6 +62,9 @@ for gone in "$WANTS/karmel-vm-gone.service" "$WANTS/karmel-vm-lb.service" \
 done
 ! systemctl is-enabled karmel-vm-lb.service >/dev/null 2>&1 || fail "systemd still has the unit enabled"
 
+[ -f "$USER_HOME/.local/share/Trash/files/karmel-vm-lb.desktop" ] ||
+    fail "the autostart file was not moved to the Trash"
+
 # What must stay, stays: the mask, a working autostart entry, the other association.
 [ "$(readlink /etc/systemd/system/karmel-vm-masked.service)" = /dev/null ] || fail "the mask was removed"
 [ "$(systemctl is-enabled karmel-vm-masked.service 2>/dev/null || true)" = masked ] || fail "the service is no longer masked"
@@ -80,8 +83,7 @@ result = [json.loads(l) for l in open(sys.argv[1]) if l.strip()][-1]
 text = "\n".join(step["cleaned"])
 for expected in ("karmel-vm-gone.service", "karmel-vm-gone.desktop", "text/x-karmel: karmel-vm-gone.desktop"):
     assert expected in text, (expected, step)
-new = [c for c in step["cleaned"] if "left dangling by this Removal" in c]
-assert len(new) == 2 and any("karmel-vm-lb.service" in c for c in new), step
+assert any("karmel-vm-lb.service" in c for c in step["cleaned"]), step
 assert not any("masked" in c for c in step["cleaned"]), step
 recorded = [json.loads(l) for l in open(sys.argv[2]) if l.strip()]
 assert any(r.get("name") == "left_behind" and r["cleaned"] == step["cleaned"] for r in recorded), recorded[-3:]

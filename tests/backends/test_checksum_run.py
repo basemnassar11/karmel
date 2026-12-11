@@ -1,10 +1,11 @@
 """Running checksum verification over the inventory: caching, cancelling, I/O priority."""
 
+import os
 import threading
 
 import pytest
 
-from karmel.core.checksums import ChecksumCache, io_priority_class, lower_io_priority, verify_items
+from karmel.backends.checksums import ChecksumCache, io_priority_class, lower_io_priority, verify_items
 from karmel.core.model import InstalledItem, Source
 
 
@@ -28,12 +29,31 @@ def test_only_apt_items_are_checked_and_reported(tool_root):
     assert done["tool"].checked == 2
 
 
-def test_a_cached_package_version_is_not_checked_again(tool_root):
+def test_an_unchanged_package_is_not_hashed_again(tool_root, monkeypatch):
+    cache = ChecksumCache()
+    run(tool_root, [apt_item()], cache)
+    monkeypatch.setattr("karmel.backends.checksums.hash_file", lambda path: pytest.fail("hashed again"))
+
+    assert run(tool_root, [apt_item()], cache)["tool"].checked == 2
+
+
+def test_a_file_tampered_with_after_the_check_is_checked_again_even_at_the_same_version(tool_root):
     cache = ChecksumCache()
     run(tool_root, [apt_item()], cache)
     (tool_root / "usr/bin/tool").write_bytes(b"tampered after the first check")
 
-    assert run(tool_root, [apt_item()], cache)["tool"].failed == ()
+    assert run(tool_root, [apt_item()], cache)["tool"].failed == ("/usr/bin/tool",)
+
+
+def test_a_file_rewritten_to_the_same_size_is_noticed_by_its_mtime(tool_root):
+    cache = ChecksumCache()
+    run(tool_root, [apt_item()], cache)
+    path = tool_root / "usr/bin/tool"
+    stat = path.stat()
+    path.write_bytes(b"x" * stat.st_size)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+
+    assert run(tool_root, [apt_item()], cache)["tool"].failed == ("/usr/bin/tool",)
 
 
 def test_a_changed_version_is_checked_again(tool_root):
@@ -44,12 +64,12 @@ def test_a_changed_version_is_checked_again(tool_root):
     assert run(tool_root, [apt_item(version="1.1")], cache)["tool"].failed == ("/usr/bin/tool",)
 
 
-def test_the_cache_survives_a_restart(tool_root, tmp_path):
+def test_the_cache_survives_a_restart(tool_root, tmp_path, monkeypatch):
     path = tmp_path / "cache" / "checksums.json"
     run(tool_root, [apt_item()], ChecksumCache(path))
-    (tool_root / "usr/bin/tool").write_bytes(b"tampered")
+    monkeypatch.setattr("karmel.backends.checksums.hash_file", lambda p: pytest.fail("hashed again"))
 
-    assert run(tool_root, [apt_item()], ChecksumCache(path))["tool"].failed == ()
+    assert run(tool_root, [apt_item()], ChecksumCache(path))["tool"].checked == 2
 
 
 def test_a_package_no_longer_installed_leaves_the_cache(tool_root, tmp_path):

@@ -21,6 +21,13 @@ from karmel.core.model import (
 from karmel.core.reinstall import Offer
 from karmel.i18n import _
 
+# ponytail: a hand-picked list of the Ubuntu flavours' desktop metapackages.
+DESKTOP_METAPACKAGES = frozenset({
+    "ubuntu-desktop", "ubuntu-desktop-minimal", "kubuntu-desktop", "xubuntu-desktop",
+    "lubuntu-desktop", "ubuntu-mate-desktop", "ubuntu-budgie-desktop",
+    "ubuntu-cinnamon-desktop", "ubuntu-unity-desktop", "ubuntu-studio-desktop",
+})
+
 
 class AptBackend(SourceBackend):
     source = Source.APT
@@ -81,12 +88,20 @@ class AptBackend(SourceBackend):
                 w for d in desktops if (w := (read_entry(d) or {}).get("StartupWMClass"))),
             installed_date=_mtime(listing),
             privileges=shipped_by_package(self._root, _listed_files(listing)),
-            apt_repos=tuple(
-                AptRepo(o.origin, o.archive, o.component, o.site, o.trusted)
-                for o in pkg.installed.origins
-                if o.archive != "now"  # dpkg's own record of the install, not a repository
-            ),
+            apt_repos=self._repos(pkg),
         )
+
+    @staticmethod
+    def _repos(pkg: apt.Package) -> tuple[AptRepo, ...]:
+        """The repositories offering the installed version. When none lists it any more but one offers the
+        package at another version (a pending upgrade), that origin's provenance; with none at all
+        (a local deb, a removed repository) there is no origin."""
+        def of(versions) -> tuple[AptRepo, ...]:
+            return tuple(dict.fromkeys(  # dpkg's own record ("now") is not a repository
+                AptRepo(o.origin, o.archive, o.component, o.site, o.trusted)
+                for v in versions for o in v.origins if o.archive != "now"))
+
+        return of([pkg.installed]) or of(pkg.versions)
 
     def _initial_packages(self) -> set[str]:
         """Names the OS installer left installed (its initial package status).
@@ -160,7 +175,9 @@ class AptBackend(SourceBackend):
         orphan_names = {p.name for p in candidates[1]}
         cache.clear()
         step(3)
-        kept = {n for n in keep if n in orphan_names}
+        # Keep an orphan the user unticked; a Desktop Metapackage also keeps what it pulled in that others use.
+        wanted = self._dependency_names(cache, item.name) if item.name in DESKTOP_METAPACKAGES else set()
+        kept = {n for n in keep if n in orphan_names or n in wanted}
         for name in kept:
             cache[name].mark_auto(False)
         dependents, orphans = self.removal_set(cache, item.name, purge, unused_before)
@@ -212,6 +229,20 @@ class AptBackend(SourceBackend):
     def _cached_files(self) -> tuple[CleanupEntry, ...]:
         archives = self._root / "var/cache/apt/archives"
         return tuple(CleanupEntry(f.name, f.stat().st_size) for f in sorted(archives.glob("*.deb")))
+
+    @staticmethod
+    def _dependency_names(cache, name: str) -> set[str]:
+        """The installed packages the installed version of `name` depends on or recommends."""
+        installed = cache[name].installed
+        if installed is None:
+            return set()
+        return {base.name for dep in (*installed.dependencies, *installed.recommends) for base in dep
+                if base.name in cache and cache[base.name].is_installed}
+
+    def installed_dependencies(self, item: InstalledItem) -> frozenset[str]:
+        """What a Desktop Metapackage pulled in: the installed packages it depends on or recommends."""
+        rootdir = None if str(self._root) == "/" else str(self._root)
+        return frozenset(self._dependency_names(apt.Cache(rootdir=rootdir, memonly=True), item.name))
 
     @staticmethod
     def removal_set(cache, name, purge, unused_before):

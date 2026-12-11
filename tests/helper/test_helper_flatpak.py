@@ -47,13 +47,14 @@ class Machine:
         spec = self.state()["installations"][int(per_user)]["refs"]
         return sorted(f"{r['kind']}/{r['name']}/x86_64/{r['branch']}" for r in spec)
 
-    def plan(self, name, per_user=False, user_data=(), steps=None):
+    def plan(self, name, per_user=False, user_data=(), steps=None, scan=None):
         """The plan the window would send: made from a real Preview over the same fake state."""
         installations, transactions = state_providers(self.file)
         backend = FlatpakBackend(installations, transactions)
         item = next(i for i in backend.list_items() if i.name == name and i.flatpak.per_user == per_user)
+        where = {"system_root": self.root, "home": scan} if scan else {}  # also look for Left-behind Entries
         preview = plan_removal(backend, item, RemovalMode.REMOVE, machine=MachineFacts(),
-                               inventory=backend.list_items())
+                               inventory=backend.list_items(), **where)
         return plan_from_preview(preview, user_data, steps)
 
     def run(self, plan, home=None, **kw):

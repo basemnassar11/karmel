@@ -185,3 +185,68 @@ def test_progress_reaches_total():
     backend(inst).list_items(progress=lambda d, t: seen.append((d, t)))
 
     assert seen[-1] == (2, 2)
+
+
+# -- the app's runtime, what depends on what, the app's own appdata, overrides ------------------
+
+def test_an_app_whose_runtime_is_end_of_life_is_flagged():
+    runtime = FakeRef(kind="runtime", name="org.freedesktop.Platform", branch="24.08",
+                      metadata=RUNTIME_METADATA, eol="Support has ended")
+    inst = FakeInstallation([FakeRef(name="a.Old"), runtime], {"flathub": FakeRemote()})
+
+    items = by_name(backend(inst).list_items())
+
+    assert items["a.Old"].flatpak.runtime_end_of_life == "Support has ended"
+    assert items["a.Old"].flatpak.end_of_life is None  # the app itself is fine
+    assert items["org.freedesktop.Platform"].flatpak.runtime_end_of_life is None
+
+
+def test_runtimes_and_extensions_that_apps_use_are_not_explicitly_installed():
+    runtime = FakeRef(kind="runtime", name="org.freedesktop.Platform", branch="24.08", metadata=RUNTIME_METADATA)
+    unused = FakeRef(kind="runtime", name="org.other.Platform", branch="1", metadata="[Runtime]\nname=org.other.Platform\n")
+    inst = FakeInstallation([FakeRef(name="a.App"), runtime, unused], {"flathub": FakeRemote()})
+
+    items = by_name(backend(inst).list_items())
+
+    assert items["a.App"].explicitly_installed is True
+    assert items["org.freedesktop.Platform"].explicitly_installed is False  # an app runs on it
+    assert items["org.other.Platform"].explicitly_installed is True  # nobody uses it: it was asked for
+
+
+VERIFIED_APPDATA = ('<component><id>a.Own</id><custom>'
+                    '<value key="flathub::verification::verified">{}</value></custom></component>')
+
+
+def test_the_verified_flag_is_read_from_the_installed_apps_own_appdata_before_the_catalog(tmp_path):
+    write_catalog(tmp_path, component("a.Own", "false"))  # the catalog disagrees: the app's own file wins
+    inst = FakeInstallation([FakeRef(name="a.Own", appdata=VERIFIED_APPDATA.format("true"))],
+                            {"flathub": FakeRemote()}, path=tmp_path)
+
+    (item,) = backend(inst).list_items()
+
+    assert item.flatpak.flathub_verified is True
+
+
+def test_the_verified_flag_falls_back_to_the_catalog_when_the_appdata_says_nothing(tmp_path):
+    write_catalog(tmp_path, component("a.Yes", "true"))
+    inst = FakeInstallation([FakeRef(name="a.Yes", appdata="<component><id>a.Yes</id></component>")],
+                            {"flathub": FakeRemote()}, path=tmp_path)
+
+    (item,) = backend(inst).list_items()
+
+    assert item.flatpak.flathub_verified is True
+
+
+def test_permission_overrides_of_the_installation_are_applied(tmp_path):
+    (tmp_path / "overrides").mkdir()
+    (tmp_path / "overrides/global").write_text("[Context]\nfilesystems=!host;\n")
+    (tmp_path / "overrides/org.example.Notes").write_text(
+        "[Context]\nsockets=!wayland;x11;\n[Session Bus Policy]\norg.freedesktop.Flatpak=none\n")
+    inst = FakeInstallation([FakeRef()], {"flathub": FakeRemote()}, path=tmp_path)
+
+    (item,) = backend(inst).list_items()
+    perms = item.flatpak.permissions
+
+    assert perms.sockets == ("fallback-x11", "x11")  # wayland taken away, x11 given
+    assert perms.filesystems == ("xdg-download:ro",)  # host taken away
+    assert perms.session_bus == ()  # the portal escape is turned off

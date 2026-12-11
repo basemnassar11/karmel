@@ -1,7 +1,14 @@
-import pytest
+import os
 
-from tests.support.apt_root import AptRoot
-from tests.support.fs_tree import FsTree
+# The words and number formats the tests expect are the C locale's, whatever this machine speaks.
+# Set before anything imports GLib or Gtk, and inherited by every subprocess a test starts.
+os.environ["LC_ALL"] = "C.UTF-8"
+os.environ.pop("LANGUAGE", None)
+
+import pytest  # noqa: E402
+
+from tests.support.apt_root import AptRoot  # noqa: E402
+from tests.support.fs_tree import FsTree  # noqa: E402
 
 
 @pytest.fixture

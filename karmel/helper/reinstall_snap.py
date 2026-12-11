@@ -8,22 +8,21 @@ KARMEL_HELPER_TEST_SNAPD, never the real socket.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 
 from karmel.backends.snap import SNAPD_SOCKET, SnapBackend
 from karmel.core.reinstall import reinstall_fingerprint
 from karmel.helper.channel import Channel
-from karmel.helper.main import _cancelled, _finish, _step
+from karmel.helper.ops import Run, cancelled, changed, finish, step
 from karmel.helper.protocol import Exit, Plan, PlanRejected
-from karmel.helper.reinstall import CHANGED, check_offer
+from karmel.helper.reinstall_record import check_offer
 from karmel.helper.snap_removal import CHANGE_CONFLICT, TEST_SNAPD_VAR, _UNREADABLE
 from karmel.helper.snapd_client import SnapdClient, SnapdError
 from karmel.history import HistoryEntry, HistoryWriter
 
 
-def reinstall_snap(plan: Plan, entry: HistoryEntry, details: dict, channel: Channel, history: HistoryWriter,
-                   test_root: Path | None, environ: Mapping[str, str]) -> Exit:
+def reinstall_snap(run: Run, entry: HistoryEntry, details: dict) -> Exit:
+    plan, channel, history, test_root, environ = run.plan, run.channel, run.history, run.test_root, run.environ
     if test_root:  # never falls back to the real socket: unset means "no snapd here"
         socket = Path(environ.get(TEST_SNAPD_VAR) or test_root / "run/snapd.socket")
     else:
@@ -39,9 +38,9 @@ def reinstall_snap(plan: Plan, entry: HistoryEntry, details: dict, channel: Chan
         raise PlanRejected("snapd is not answering, so no snap can be installed.") from None
     check_offer(entry, offer)
     if reinstall_fingerprint(name, "snap", offer) != plan.fingerprint:
-        return _finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+        return changed(channel, history)
     if channel.cancel_requested():
-        return _cancelled(channel, history)
+        return cancelled(channel, history)
 
     # From here the system changes; cancel is refused until the step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
@@ -56,7 +55,7 @@ def reinstall_snap(plan: Plan, entry: HistoryEntry, details: dict, channel: Chan
         if not started and error.kind == CHANGE_CONFLICT:
             reason = "Another program is installing or removing software."
             history.finish("failed", f"{reason} {_state(backend, name)}")
-            return _finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=_state(backend, name))
+            return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=_state(backend, name))
         return _failed(channel, history, backend, name, f"The installation did not finish: {error}", started)
     except (OSError, ValueError) as error:  # snapd stopped answering: the outcome is unknown
         return _failed(channel, history, backend, name, f"snapd stopped answering: {error}", started,
@@ -66,10 +65,10 @@ def reinstall_snap(plan: Plan, entry: HistoryEntry, details: dict, channel: Chan
     if _installed(backend, name) is not True:
         return _failed(channel, history, backend, name,
                        f"The installation finished but {name} is not installed.", True)
-    _step(channel, history, "install", "done")
+    step(channel, history, "install", "done")
     note = _restore_snapshot(plan, offer.snapshot, name, snapd, channel, history)
     history.finish("done", note)  # a failed restore does not undo the installation
-    return _finish(channel, Exit.OK, "done", f"Reinstalled. {note}".strip(), installed=[name],
+    return finish(channel, Exit.OK, "done", f"Reinstalled. {note}".strip(), installed=[name],
                    restored=bool(plan.restore_snapshot and not note))
 
 
@@ -82,19 +81,19 @@ def _restore_snapshot(plan: Plan, snapshot: int, name: str, snapd: SnapdClient, 
         snapd.wait(snapd.restore(snapshot, name), lambda done, total: channel.emit("progress", done=done, total=total))
     except (SnapdError, OSError, ValueError) as error:
         reason = f"The backup could not be restored: {error}"
-        _step(channel, history, "restore_snapshot", "failed", reason=reason)
+        step(channel, history, "restore_snapshot", "failed", reason=reason)
         return reason
-    _step(channel, history, "restore_snapshot", "done")
+    step(channel, history, "restore_snapshot", "done")
     return ""
 
 
 def _failed(channel: Channel, history: HistoryWriter, backend: SnapBackend, name: str, reason: str,
             started: bool, code: Exit = Exit.FAILED) -> Exit:
     if started:
-        _step(channel, history, "install", "failed")
+        step(channel, history, "install", "failed")
     state = _state(backend, name)
     history.finish("interrupted" if code is Exit.INTERRUPTED else "failed", f"{reason} {state}")
-    return _finish(channel, code, "interrupted" if code is Exit.INTERRUPTED else "failed", reason, state=state)
+    return finish(channel, code, "interrupted" if code is Exit.INTERRUPTED else "failed", reason, state=state)
 
 
 def _installed(backend: SnapBackend, name: str) -> bool | None:

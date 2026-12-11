@@ -19,12 +19,16 @@ GONE = "/usr/lib/systemd/system/app.service"  # a unit the package `app` ships (
 
 
 @pytest.fixture
-def machine(apt_root, tmp_path):
+def machine(apt_root, user_home):
     apt_root.add_installed("app")
     apt_root.add_installed("other")
-    home = tmp_path / "home"
-    home.mkdir()
-    return apt_root.build(), home
+    return apt_root.build(), user_home  # a home Gio can trash in
+
+
+def trashed(home):
+    """Names of what is in the fake home's Trash."""
+    folder = home / ".local/share/Trash/files"
+    return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
 
 def link(root, relative, target):
@@ -140,6 +144,18 @@ def test_an_entry_the_helper_does_not_find_dangling_is_never_touched_whatever_th
     assert step(result)["cleaned"] == []
 
 
+def test_an_entry_that_only_started_dangling_since_the_preview_is_left_alone_even_when_it_points_into_the_item(apt_root, user_home):
+    apt_root.add_installed("app", launcher=desktop_entry())
+    apt_root.add_files("app", {"/usr/bin/app": ("x", 0o755)})
+    root = apt_root.build()
+    plan = preview_plan(root, "app", steps=(CleanupKind.LEFT_BEHIND,), home=user_home)  # nothing is listed
+    late = autostart(user_home / ".config/autostart", "late", "/usr/bin/app")  # made after the Preview
+
+    result = run((root, user_home), plan=plan)
+
+    assert result.code == Exit.OK and late.exists() and step(result)["cleaned"] == []
+
+
 def test_a_dangling_entry_nobody_confirmed_and_unrelated_to_the_item_stays(machine):
     root, _ = machine
     plan = preview_plan(root, "app", steps=(CleanupKind.LEFT_BEHIND,), home=machine[1])
@@ -235,14 +251,13 @@ video/mp4=gone.desktop;
 
 # -- entries that only start dangling because of the Removal ------------------------------------
 
-def test_entries_left_dangling_by_the_removal_itself_are_removed_and_named_as_such(apt_root, tmp_path):
+def test_entries_the_preview_said_the_removal_would_leave_dangling_are_removed(apt_root, user_home):
     apt_root.add_installed("app", launcher=desktop_entry())
     apt_root.add_files("app", {"/usr/lib/systemd/system/app.service": ("[Unit]", 0o644),
                                "/usr/bin/app": ("x", 0o755)})
     apt_root.add_installed("other")
     root = apt_root.build()
-    home = tmp_path / "home"
-    home.mkdir()
+    home = user_home
     machine = (root, home)
     wants = link(root, f"{SYS}/multi-user.target.wants/app.service", "/usr/lib/systemd/system/app.service")
     system_auto = autostart(root / "etc/xdg/autostart", "app", "app")
@@ -256,10 +271,9 @@ def test_entries_left_dangling_by_the_removal_itself_are_removed_and_named_as_su
     assert result.code == Exit.OK
     assert not wants.is_symlink() and not system_auto.exists() and not mine.exists()
     assert mimeapps.read_text() == "[Default Applications]\n"  # the file keeps its own shape
+    assert trashed(home) == ["app.desktop"]  # the user's own autostart file went to the Trash
     assert sorted(step(result)["cleaned"]) == sorted([
-        f"{wants} (left dangling by this Removal)", f"{system_auto} (left dangling by this Removal)",
-        f"{mine} (left dangling by this Removal)",
-        f"{mimeapps} (x/y: app.desktop) (left dangling by this Removal)"])
+        str(wants), str(system_auto), str(mine), f"{mimeapps} (x/y: app.desktop)"])
     assert not (home / ".local/share/applications").exists()  # no cache folder, nothing to refresh
 
 
@@ -277,6 +291,7 @@ def test_entries_in_the_home_folder_are_handled_in_the_user_child_and_caches_ref
     result = run(machine)
 
     assert not gone_autostart.exists() and not user_link.is_symlink() and not sibling.exists()
+    assert trashed(home) == ["gone.desktop", "mine.service", "other.desktop"]  # moved, never deleted
     assert mimeapps.read_text() == "[Added Associations]\n"
     assert sorted(step(result)["cleaned"]) == sorted([
         str(gone_autostart), str(sibling), str(user_link), f"{mimeapps} (video/mp4: gone.desktop)"])
@@ -298,7 +313,7 @@ def test_a_home_entry_the_user_cannot_change_is_reported_and_the_removal_still_s
     assert result.code == Exit.OK and result.result["status"] == "done"
     assert stuck.exists() and fine.exists()  # same folder: both blocked
     assert step(result)["outcome"] == "failed"
-    assert str(stuck) in step(result)["reason"] and "could not be removed" in step(result)["reason"]
+    assert str(stuck) in step(result)["reason"] and "Trash" in step(result)["reason"]
 
 
 def test_a_failed_systemd_reload_fails_the_step_but_not_the_removal(machine):

@@ -314,6 +314,9 @@ RULES: tuple[Rule, ...] = (
     Rule(lambda i: _flatpak(i, lambda f: bool(f.end_of_life)),
          TrustLevel.LIKELY_SAFE,
          _("It has reached end of life and no longer gets updates.")),
+    Rule(lambda i: _flatpak(i, lambda f: bool(f.runtime_end_of_life)),
+         TrustLevel.LIKELY_SAFE,
+         _("The runtime it runs on has reached end of life and no longer gets security updates.")),
 )
 
 _NO_RULE = Evidence(

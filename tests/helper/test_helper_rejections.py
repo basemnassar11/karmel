@@ -22,7 +22,9 @@ def root(apt_root):
 
 
 def state(root):
-    return {p.name: p.read_bytes() for p in (root / "var/lib").rglob("*") if p.is_file()}
+    """The package system's files; the History (var/lib/karmel) is the helper's own log, not state."""
+    return {p.name: p.read_bytes() for p in (root / "var/lib").rglob("*")
+            if p.is_file() and "karmel" not in p.parts}
 
 
 def assert_refused(result, root, before, code=Exit.REFUSED):

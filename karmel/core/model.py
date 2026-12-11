@@ -21,6 +21,19 @@ class Source(enum.Enum):
     def label(self) -> str:
         return self.value
 
+    @property
+    def wire(self) -> str:
+        """The name the plan and the History use for it: "apt", "snap", "flatpak", "appimage", "manual"."""
+        return self.name.lower()
+
+    @classmethod
+    def from_wire(cls, text: str) -> Source:
+        return cls[text.upper()]
+
+
+# An AppImage or Manual Install is files, not packages.
+FILE_SOURCES = (Source.APPIMAGE, Source.MANUAL)
+
 
 class TrustRating(enum.Enum):
     """How far an item can be trusted, worst last. Computed by the trust engine."""
@@ -33,6 +46,19 @@ class TrustRating(enum.Enum):
     @property
     def label(self) -> str:
         return self.value
+
+    @property
+    def wire(self) -> str:
+        """The name the plan and the History use for it: "apt", "snap", "flatpak", "appimage", "manual"."""
+        return self.name.lower()
+
+    @classmethod
+    def from_wire(cls, text: str) -> Source:
+        return cls[text.upper()]
+
+
+# An AppImage or Manual Install is files, not packages.
+FILE_SOURCES = (Source.APPIMAGE, Source.MANUAL)
 
 
 @dataclass(frozen=True)
@@ -80,6 +106,7 @@ class FlatpakFacts:
     flathub_verified: bool | None = None  # None: local metadata cannot tell
     from_bundle: bool = False  # its remote has no URL: installed from a .flatpak bundle file
     commit: str = ""  # the deployed OSTree commit, which tells two builds of one ref apart
+    runtime_end_of_life: str | None = None  # the same for the runtime an app runs on: no more security updates
 
     @property
     def installation_label(self) -> str:
@@ -210,10 +237,8 @@ class Simulation:
     kept_dependencies: orphans the caller asked to keep; they stay, marked
         Explicitly Installed.
     dependent_items: other Installed Items that would be removed because they need the item.
-    in_use_by: Installed Items that still use the item (a Flatpak runtime an app runs on):
-        any one refuses the Removal.
-    used_by: names of other installed items that use this one (a snap's shared content,
-        say); the Removal is refused while any exist.
+    used_by: names of other installed items that still use this one (a Flatpak runtime an app runs on,
+        a snap's shared content); the Removal is refused while any exist.
     """
 
     orphaned_dependencies: tuple[InstalledItem, ...] = ()
@@ -230,7 +255,6 @@ class Simulation:
     unused_packages: tuple[InstalledItem, ...] = ()  # autoremovable before this Operation
     leftover_config: tuple[InstalledItem, ...] = ()  # in dpkg's "rc" state before this Operation
     cached_files: tuple[CleanupEntry, ...] = ()  # downloaded package files
-    in_use_by: tuple[InstalledItem, ...] = ()
     # Flatpak's Cleanup Step candidate: runtimes and extensions no app uses once the item is gone.
     unused_refs: tuple[InstalledItem, ...] = ()
     # Snap's Cleanup Step candidate: disabled revisions of snaps other than the item.
@@ -316,8 +340,7 @@ class Preview:
     """The simulated result of a Removal, shown before anything changes.
 
     protected_hits: Protected Items the Removal would take; any hit refuses it.
-    in_use_by: Installed Items that still use the item; any one refuses it too.
-    used_by: other installed items that use this one; any of them refuses it too.
+    used_by: names of other installed items that still use this one; any of them refuses it.
     warnings: plain-language cautions the user reads before confirming.
     """
 
@@ -336,11 +359,10 @@ class Preview:
     cannot_remove: str = ""
     used_by: tuple[str, ...] = ()
     cleanup_steps: tuple[CleanupStep, ...] = ()
-    in_use_by: tuple[InstalledItem, ...] = ()
 
     @property
     def refused(self) -> bool:
-        return bool(self.protected_hits or self.in_use_by or self.used_by or self.cannot_remove)
+        return bool(self.protected_hits or self.used_by or self.cannot_remove)
 
     @property
     def mark_explicit(self) -> tuple[str, ...]:

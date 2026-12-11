@@ -21,7 +21,6 @@ def test_lists_a_snap_with_its_metadata(snapd):
     assert (item.version, item.revision, item.channel) == ("2026.11.0", "181", "latest/stable")
     assert item.installed_size == 181399552
     assert item.description == "The bitwarden snap."
-    assert item.icon == "/v2/icons/bitwarden/icon"
     assert item.installed_date == datetime(
         2026, 11, 20, 21, 10, 52, 287867, tzinfo=timezone(timedelta(hours=3)))
 
@@ -79,3 +78,16 @@ def test_without_a_snapd_socket_the_source_is_unavailable_and_the_rest_carry_on(
 
     assert inventory.unavailable == [Source.SNAP]
     assert inventory.items == []
+
+
+def test_a_snaps_icon_is_its_own_icon_file_not_snapds_api_path(snapd, tmp_path):
+    snapd.add_snap("bitwarden", launcher=True)
+    snapd.add_snap("plain")
+    icon = tmp_path / "bitwarden/current/meta/gui/icon.png"
+    icon.parent.mkdir(parents=True)
+    icon.write_bytes(b"png")
+
+    items = {i.name: i for i in SnapBackend(snapd.start().socket, snap_root=tmp_path).list_items()}
+
+    assert items["bitwarden"].icon == str(icon)
+    assert items["plain"].icon == ""  # snapd's "/v2/icons/plain/icon" is not a file the window can show

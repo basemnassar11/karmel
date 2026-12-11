@@ -19,22 +19,19 @@ from karmel.backends.flatpak import FlatpakBackend
 from karmel.backends.snap import SnapBackend
 from karmel.core.protected import MachineFacts
 from karmel.core.system_cleanup import cleanup_fingerprint, simulate_cleanup
-from karmel.helper.apt_system import AptSystem, LockBusy
-from karmel.helper.channel import Channel
-from karmel.helper.cleanup import leftover_config_names, run_steps
-from karmel.helper.flatpak_remove import CHANGED, SYSTEM_INSTALLATION, UNUSED_STEP, _child_env, _libflatpak, _unused_runtimes
-from karmel.helper.left_behind_cleanup import Footprint
-from karmel.helper.main import UserSide, _cancelled, _finish, _machine, _step, run_left_behind
+from karmel.helper.apt_system import LockBusy
+from karmel.helper.cleanup import previewed_sets, run_steps
+from karmel.helper.flatpak_remove import SYSTEM_INSTALLATION, UNUSED_STEP, _child_env, _libflatpak, _unused_runtimes
+from karmel.helper.ops import Run, UserSide, cancelled, changed, end, finish, machine_facts, run_left_behind, step
 from karmel.helper.privdrop import run_as_user
-from karmel.helper.protocol import APT_STEPS, LEFT_BEHIND_STEP, SNAP_STEPS, Exit, Plan, StepResult
-from karmel.helper.snap_removal import old_revisions_step, snap_socket
+from karmel.helper.protocol import APT_STEPS, LEFT_BEHIND_STEP, SNAP_STEPS, Exit, StepResult
+from karmel.helper.snap_removal import old_revisions_step, only_disabled, snap_socket
 from karmel.helper.snapd_client import SnapdClient
-from karmel.history import HistoryWriter
 
 
-def system_cleanup(plan: Plan, system: AptSystem, channel: Channel, history: HistoryWriter, user: UserSide,
-                   test_root: Path | None, environ: Mapping[str, str]) -> Exit:
-    root = test_root or Path("/")
+def system_cleanup(run: Run) -> Exit:
+    plan, system, channel, history, user = run.plan, run.system, run.channel, run.history, run.user
+    test_root, environ, root = run.test_root, run.environ, run.root
     channel.emit("phase", phase="preparing", cancellable=True)
     if set(plan.steps) & set(APT_STEPS):
         try:
@@ -42,7 +39,7 @@ def system_cleanup(plan: Plan, system: AptSystem, channel: Channel, history: His
         except LockBusy:
             reason = "Another program is installing or removing software. Nothing was changed."
             history.finish("failed", reason)
-            return _finish(channel, Exit.LOCK_BUSY, "lock_busy", reason)
+            return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason)
 
     # The helper's own fresh look at every Source; the user's Flatpak installation only in the child.
     apt = AptBackend(system.root)
@@ -50,41 +47,40 @@ def system_cleanup(plan: Plan, system: AptSystem, channel: Channel, history: His
     system_flatpak = FlatpakBackend(*_libflatpak(False, test_root, environ), read_catalogs=False)
     sim = simulate_cleanup(apt, snap if snap.is_available() else None,
                            system_flatpak if system_flatpak.is_available() else None)
-    machine = _machine(system)
+    machine = machine_facts(run)
     try:
         user_refs = _as_user(user, _user_flatpak(test_root, environ, machine))["refs"]
     except Exception as error:  # the child could not drop, crashed or died: nothing was changed
-        return _finish(channel, Exit.FAILED, "failed",
+        return finish(channel, Exit.FAILED, "failed",
                        f"Karmel could not check this safely: {error}. Nothing was changed.")
-    if cleanup_fingerprint(sim, user_refs) != plan.fingerprint:
-        return _finish(channel, Exit.NOTHING_CHANGED, "changed", CHANGED)
+    if cleanup_fingerprint(sim, user_refs) != plan.fingerprint or not only_disabled(plan.old_revisions, sim.old_revisions):
+        return changed(channel, history)
     if channel.cancel_requested():
-        return _cancelled(channel, history)
+        return cancelled(channel, history)
 
     # From here the system changes; cancel is refused until each step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
-    rc_before = leftover_config_names(apt)  # nothing is removed first, so all of them count
     history.begin()
     results: list[StepResult] = []
 
     def record(result: StepResult) -> None:
-        _step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
+        step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
         results.append(result)
 
-    run_steps(plan.steps, system, apt, machine, rc_before, record,
-              lambda done, total: channel.emit("progress", done=done, total=total))
-    if SNAP_STEPS[0] in plan.steps:
+    _, stopped = run_steps(plan.steps, system, apt, machine, previewed_sets(sim), record,
+                           lambda done, total: channel.emit("progress", done=done, total=total), channel.cancel_requested)
+    # A cancel is honoured between steps, never during one: what had finished stays done.
+    if SNAP_STEPS[0] in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
         snapd = SnapdClient(snap_socket(test_root, environ), 0.01 if test_root else 0.5)
         record(old_revisions_step(plan.old_revisions, snapd, root))
-    if UNUSED_STEP in plan.steps:
+    if UNUSED_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
         record(_unused_runtimes_everywhere(system_flatpak, sim.unused_refs, user_refs, user, test_root, environ, machine))
-    if LEFT_BEHIND_STEP in plan.steps:
-        results.append(run_left_behind(plan, Footprint(), root, user, channel, history))
+    if LEFT_BEHIND_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
+        results.append(run_left_behind(run))
 
     total = max(sum(r.space_freed for r in results), 0)
-    history.finish("done", space_freed=total)  # a failed or skipped step does not undo the others
-    return _finish(channel, Exit.OK, "done", "Cleaned up.", removed=[], marked_explicit=[],
-                   space_freed=total, steps=[r.to_dict() for r in results])
+    return end(run, "Cleaned up.", stopped=stopped, space_freed=total, removed=[], marked_explicit=[],
+               steps=[r.to_dict() for r in results])  # a failed or skipped step does not undo the others
 
 
 def _unused_runtimes_everywhere(system_flatpak: FlatpakBackend, system_previewed, user_previewed: list[str],

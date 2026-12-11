@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from karmel.core.checksums import verify_package
+from karmel.backends.checksums import verify_package
 
 
 @pytest.fixture

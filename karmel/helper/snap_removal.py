@@ -8,29 +8,23 @@ removes each old revision of other snaps on its own, never one that is active.
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from karmel.backends.snap import SNAPD_SOCKET, SnapBackend
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import CleanupKind, RemovalMode
+from karmel.core.model import RemovalMode
 from karmel.helper.channel import Channel
-from karmel.helper.left_behind_cleanup import snap_footprint
+from karmel.helper.ops import Run, TRASH_NOTE, cancelled, changed, end, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import LEFT_BEHIND_STEP, SNAP_STEPS, Exit, Plan, PlanRejected, StepResult
+from karmel.helper.space import SNAP_DIRS, free_space, under
 from karmel.helper.snapd_client import SnapdClient, SnapdError
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryWriter
-from karmel.machine_facts import read_machine_facts
-
-if TYPE_CHECKING:
-    from karmel.helper.main import UserSide
 
 TEST_SNAPD_VAR = "KARMEL_HELPER_TEST_SNAPD"  # test mode only: the fake snapd's socket
 CHANGE_CONFLICT = "snap-change-conflict"  # snapd is busy with another change
-STEP_OLD_REVISIONS = CleanupKind.OLD_SNAP_REVISIONS.value
 _UNREADABLE = (OSError, ValueError, KeyError, SnapdError)  # snapd absent, or not answering sensibly
 
 
@@ -41,11 +35,9 @@ def snap_socket(test_root: Path | None, environ: Mapping[str, str]) -> Path:
     return Path(SNAPD_SOCKET)
 
 
-def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root: Path | None,
-                environ: Mapping[str, str], user: UserSide) -> Exit:
-    # main.py owns the shared result and step plumbing; imported here to avoid a cycle.
-    from karmel.helper.main import TRASH_NOTE, _cancelled, _finish, _step, _trash_user_data, run_left_behind
-
+def remove_snap(run: Run) -> Exit:
+    plan, channel, history, test_root, environ, user = (
+        run.plan, run.channel, run.history, run.test_root, run.environ, run.user)
     socket = snap_socket(test_root, environ)
     root = test_root or Path("/")
     backend = SnapBackend(socket)
@@ -72,23 +64,20 @@ def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root:
         raise PlanRejected(str(error)) from None
     if any(p == user.home / "snap" / name for p in user_data):  # ADR 0003: snapd handles it
         raise PlanRejected(f"~/snap/{name} is removed by snapd, not by Karmel.")
-    if hits := protected.check((item,), read_machine_facts(root, environ={})):
-        raise PlanRejected(f"This would remove something the computer needs: {hits[0].item.name}.")
+    if hits := protected.check((item,), machine_facts(run)):
+        raise PlanRejected(f"This would remove something the computer needs: {hits[0].item.name}.",
+                           "protected", names=hits[0].item.name)
     if sim.used_by:
         raise PlanRejected(
-            f"{name} provides content that {', '.join(sim.used_by)} use. They would stop working.")
-    # Only revisions snapd reports as disabled right now can go; an active one never can.
-    disabled = {(e.name, e.revision) for e in sim.old_revisions}
-    if fingerprint(item, plan.mode, sim) != plan.fingerprint or not set(plan.old_revisions) <= disabled:
-        return _finish(channel, Exit.NOTHING_CHANGED, "changed",
-                       "The system changed since the Preview. Nothing was changed.")
+            f"{name} is still used by {', '.join(sim.used_by)}, which would stop working.")
+    if fingerprint(item, plan.mode, sim) != plan.fingerprint or not only_disabled(plan.old_revisions, sim.old_revisions):
+        return changed(channel, history)
     if channel.cancel_requested():
-        return _cancelled(channel, history)
+        return cancelled(channel, history)
 
     # From here the system changes; cancel is refused until the step finishes.
     channel.emit("phase", phase="changing", cancellable=False)
-    free_before = _free(root)
-    footprint = snap_footprint(name, item.launcher_ids)
+    free_before = free_space(under(root, SNAP_DIRS), root)
     history.begin()
     started = False
     try:
@@ -100,7 +89,7 @@ def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root:
             reason = "Another program is installing or removing software."
             state = _state(backend, name)
             history.finish("failed", f"{reason} {state}")
-            return _finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state)
+            return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state, reason_code="lock_busy")
         return _failed(channel, history, backend, name, f"The removal did not finish: {error}", started)
     except (OSError, ValueError) as error:  # snapd stopped answering: the outcome is unknown
         return _failed(channel, history, backend, name, f"snapd stopped answering: {error}",
@@ -108,44 +97,47 @@ def remove_snap(plan: Plan, channel: Channel, history: HistoryWriter, test_root:
 
     # Success only once snapd really no longer lists the snap.
     channel.emit("phase", phase="verifying", cancellable=False)
-    freed = max(_free(root) - free_before, 0)
+    freed = max(free_space(under(root, SNAP_DIRS), root) - free_before, 0)
     if _installed(backend, name) is not False:
         reason = f"The removal finished but {name} is still installed."
-        _step(channel, history, "remove", "failed", freed)
+        step(channel, history, "remove", "failed", freed)
         state = _state(backend, name)
         history.finish("failed", f"{reason} {state}", freed)
-        return _finish(channel, Exit.FAILED, "failed", reason, state=state)
-    _step(channel, history, "remove", "done", freed)
+        return finish(channel, Exit.FAILED, "failed", reason, state=state)
+    step(channel, history, "remove", "done", freed)
 
-    problems = _remove_old_revisions(plan, channel, history, snapd, root)
-    steps = []
-    if LEFT_BEHIND_STEP in plan.steps:
-        steps.append(run_left_behind(plan, footprint, root, user, channel, history))
-    total = max(_free(root) - free_before, freed)
-    note = f"Old versions could not be removed: {'; '.join(problems)}" if problems else ""
-    trashed, failed = _trash_user_data(user_data, user, channel, history)
-    history.finish("done", note, total)  # a failed Cleanup Step does not undo the Removal
-    return _finish(channel, Exit.OK, "done", f"Removed. {note}".strip(), removed=[name],
-                   marked_explicit=[], space_freed=total, steps=[r.to_dict() for r in steps], trashed=trashed,
-                   user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
+    stopped = channel.cancel_requested()  # honoured between steps: the Removal is done, the rest is skipped
+    steps = [] if stopped else _remove_old_revisions(plan, channel, history, snapd, root)
+    if LEFT_BEHIND_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
+        steps.append(run_left_behind(run))
+    total = max(free_space(under(root, SNAP_DIRS), root) - free_before, freed)
+    trashed, failed = ([], []) if stopped or (stopped := channel.cancel_requested()) else trash_user_data(user_data, run)
+    return end(run, "Removed.", stopped=stopped, space_freed=total, removed=[name],  # a failed step does not undo it
+               marked_explicit=[], steps=[r.to_dict() for r in steps], trashed=trashed,
+               user_data_failed=failed, trash_note=TRASH_NOTE if trashed else "")
 
 
 def _remove_old_revisions(plan: Plan, channel: Channel, history: HistoryWriter,
-                          snapd: SnapdClient, root: Path) -> list[str]:
-    """The Cleanup Step after a Removal. Returns what failed, each with its reason."""
+                          snapd: SnapdClient, root: Path) -> list[StepResult]:
+    """The Cleanup Step after a Removal, as one result (none when it was not ticked): recorded in the
+    History with its reason and what it cleaned, and in the summary with the space it freed."""
     if not plan.old_revisions:
         return []
     result = old_revisions_step(plan.old_revisions, snapd, root)
-    history.step(STEP_OLD_REVISIONS, result.outcome, result.space_freed)
-    channel.emit("step", name=STEP_OLD_REVISIONS, outcome=result.outcome, space_freed=result.space_freed,
-                 reason=result.reason)
-    return result.reason.split("; ") if result.reason else []
+    step(channel, history, result.name, result.outcome, result.space_freed, result.reason, result.cleaned)
+    return [result]
+
+
+def only_disabled(wanted: tuple[tuple[str, str], ...], disabled) -> bool:
+    """Whether every revision the plan names is one snapd reports as disabled right now (read fresh by
+    the caller). An active revision never can go. Shared by a Removal and "Clean up system"."""
+    return set(wanted) <= {(e.name, e.revision) for e in disabled}
 
 
 def old_revisions_step(old_revisions: tuple[tuple[str, str], ...], snapd: SnapdClient, root: Path) -> StepResult:
     """The "old versions of other snaps" Cleanup Step: one POST per revision, then trust snapd's
     list, not its answers. Also the standalone "Clean up system" step."""
-    free_before = _free(root)
+    free_before = free_space(under(root, SNAP_DIRS), root)
     problems = {}
     for snap, revision in old_revisions:
         try:
@@ -161,20 +153,18 @@ def old_revisions_step(old_revisions: tuple[tuple[str, str], ...], snapd: SnapdC
             problems.setdefault(pair, "it is still installed")
     reasons = [f"{snap} {revision}: {why}" for (snap, revision), why in problems.items()]
     return StepResult(
-        SNAP_STEPS[0], "failed" if reasons else "done", max(_free(root) - free_before, 0),
+        SNAP_STEPS[0], "failed" if reasons else "done", max(free_space(under(root, SNAP_DIRS), root) - free_before, 0),
         "; ".join(reasons), tuple(f"{snap} {revision}" for snap, revision in old_revisions if (snap, revision) not in problems))
 
 
 def _failed(channel: Channel, history: HistoryWriter, backend: SnapBackend, name: str,
             reason: str, started: bool, code: Exit = Exit.FAILED) -> Exit:
-    from karmel.helper.main import _finish, _step
-
     status = "interrupted" if code is Exit.INTERRUPTED else "failed"
     if started:
-        _step(channel, history, "remove", "failed")
+        step(channel, history, "remove", "failed")
     state = _state(backend, name)
     history.finish(status, f"{reason} {state}")
-    return _finish(channel, code, status, reason, state=state)
+    return finish(channel, code, status, reason, state=state)
 
 
 def _installed(backend: SnapBackend, name: str) -> bool | None:
@@ -191,7 +181,3 @@ def _state(backend: SnapBackend, name: str) -> str:
     if present is None:
         return f"The state of {name} could not be read."
     return f"{name} is still installed." if present else f"{name} was removed."
-
-
-def _free(root: Path) -> int:
-    return shutil.disk_usage(root).free

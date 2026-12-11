@@ -40,7 +40,7 @@ class KarmelApp(Adw.Application):
             ManualInstallBackend(),
         ]
         window = MainWindow(application=self, backends=backends,
-                            verify_checksums=not self._smoke_test)
+                            verify_checksums=not self._smoke_test, preferences=prefs)
         if self._smoke_test:
             # Startup smoke test: report once the window is on screen, then quit.
             window.connect("map", self._smoke_quit)

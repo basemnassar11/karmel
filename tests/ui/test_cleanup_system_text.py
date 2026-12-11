@@ -31,13 +31,13 @@ def test_the_button_asks_for_approval_and_goes_off_when_every_step_is_unticked(a
     assert not cleanup_confirm_text(p, {CleanupKind.UNUSED_PACKAGES: False}).sensitive
 
 
-def test_only_ticked_steps_with_something_in_them_are_sent_and_the_left_behind_step_always(apt_root, fs):
+def test_only_ticked_steps_with_something_in_them_are_sent(apt_root, fs):
     apt_root.add_installed("lib-old", auto=True)
     apt_root.add_cached_deb("a.deb", 100)
     p = preview(apt_root, fs)
 
-    assert ticked_steps(p, {}) == [CleanupKind.UNUSED_PACKAGES, CleanupKind.PACKAGE_CACHE, CleanupKind.LEFT_BEHIND]
-    assert ticked_steps(p, {CleanupKind.PACKAGE_CACHE: False, CleanupKind.LEFT_BEHIND: False}) == [
+    assert ticked_steps(p, {}) == [CleanupKind.UNUSED_PACKAGES, CleanupKind.PACKAGE_CACHE]
+    assert ticked_steps(p, {CleanupKind.PACKAGE_CACHE: False}) == [
         CleanupKind.UNUSED_PACKAGES]
 
 

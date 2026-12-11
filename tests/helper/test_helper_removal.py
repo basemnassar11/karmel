@@ -176,3 +176,16 @@ def test_a_removal_that_stops_part_way_reports_the_state_it_left(root):
     assert result.result["status"] == "interrupted"
     assert result.result["state"] == "Partly removed. Still installed: lib, libkeep."
     assert "app" not in installed(root)
+
+
+def test_a_desktop_metapackages_shared_dependencies_stay_and_become_explicitly_installed(apt_root):
+    apt_root.add_installed("ubuntu-desktop", depends="calc-app, shared-lib")
+    apt_root.add_installed("calc-app", auto=True, depends="shared-lib")
+    apt_root.add_installed("shared-lib", auto=True)
+    apt_root.add_installed("other-app", depends="shared-lib")
+    root = apt_root.build()
+
+    result = run_helper(root, "remove", stdin=plan_json(preview_plan(root, "ubuntu-desktop")))
+
+    assert result.code == Exit.OK and result.result["marked_explicit"] == ["calc-app", "shared-lib"]
+    assert installed(root) == {"calc-app": True, "shared-lib": True, "other-app": True}

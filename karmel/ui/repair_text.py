@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from karmel.core.repair import RepairPreview
 from karmel.i18n import _
+from karmel.ui.reasons import reason_text
 from karmel.launcher import Outcome, OutcomeKind
 from karmel.ui.operation_text import ResultText
 from karmel.ui.preview_text import ConfirmText
@@ -68,9 +69,9 @@ def repair_result_text(outcome: Outcome) -> ResultText:
         return ResultText(
             _("Another program is busy"),
             _("{reason} Nothing changed. Wait for it to finish, then try again.").format(
-                reason=outcome.message),
+                reason=reason_text(outcome.code, outcome.params, outcome.message)),
             retry=True)
     if kind is OutcomeKind.REFUSED:
         return ResultText(_("Karmel could not repair this"),
-                          _("{reason} Nothing changed.").format(reason=outcome.message))
+                          _("{reason} Nothing changed.").format(reason=reason_text(outcome.code, outcome.params, outcome.message)))
     return ResultText(_("The repair did not finish"), f"{outcome.message} {outcome.state}".strip())

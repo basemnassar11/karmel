@@ -63,3 +63,4 @@ Levels, best first: Trusted, Likely safe, Unverified, Risky.
 | Likely safe | Has full access to the session bus, so it can talk to your other running programs. |
 | Likely safe | Has full access to the system bus, so it can talk to system services. |
 | Likely safe | It has reached end of life and no longer gets updates. |
+| Likely safe | The runtime it runs on has reached end of life and no longer gets security updates. |

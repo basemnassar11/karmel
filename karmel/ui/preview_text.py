@@ -54,12 +54,8 @@ def refusal_lines(preview: Preview) -> list[str]:
     if preview.cannot_remove:
         return [preview.cannot_remove]
     lines = [f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits]
-    if preview.in_use_by:
-        users = ", ".join(i.name for i in preview.in_use_by)
-        lines.append(_("{name} is still used by {users}. Remove those first.").format(
-            name=preview.item.name, users=users))
     if preview.used_by:
-        lines.append(_("{name} provides content that {users} use. They would stop working.")
+        lines.append(_("{name} is still used by {users}, which would stop working. Remove those first.")
                      .format(name=preview.item.name, users=", ".join(preview.used_by)))
     return lines
 

@@ -194,3 +194,13 @@ def test_a_cancel_request_before_the_system_changes_is_honoured(machine):
 
     assert result.code == Exit.NOTHING_CHANGED and result.result["status"] == "cancelled"
     assert machine.snapd.posts == [] and "lib-old" in machine.apt_status()
+
+
+def test_a_plan_naming_an_active_snap_revision_is_abandoned_even_with_a_matching_fingerprint(machine):
+    plan = machine.plan().to_dict()
+    plan["old_revisions"].append(["gimp", "42"])  # gimp's active revision, which no Preview ever listed
+
+    result = machine.run(plan)
+
+    assert result.code == Exit.NOTHING_CHANGED and result.result["status"] == "changed"
+    assert machine.snapd.posts == [] and "lib-old" in machine.apt_status()

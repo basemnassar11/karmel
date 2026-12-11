@@ -4,7 +4,8 @@ The helper (as root) appends one line per record and fsyncs it, so a record that
 written survives a crash or a kill. Two record kinds share an Operation id:
   {"record": "step", ...}       one per completed step
   {"record": "operation", ...}  "running" when the system starts to change, then the
-                                final status ("done", "failed" or "stopped")
+                                final status ("done", "failed", "stopped", or "abandoned" and
+                                "refused" for an Operation that changed nothing)
 read_history merges them. An Operation whose last record is "running" was cut off
 (the helper was killed, or the machine lost power) and reads as "interrupted".
 """
@@ -50,7 +51,7 @@ class HistoryEntry:
     items: tuple[str, ...]
     orphaned_dependencies: tuple[str, ...]
     steps: tuple[HistoryStep, ...]
-    status: str  # done, failed, stopped or interrupted
+    status: str  # done, failed, stopped, abandoned, refused or interrupted
     reason: str = ""
     stopped_after_step: int = 0
     space_freed: int = 0
@@ -67,8 +68,10 @@ class HistoryWriter:
     """Appends one Operation's records. A History that cannot be written never stops the
     Operation (the system is more important than its log), but `failed` says so."""
 
-    def __init__(self, path: Path, kind: str, user: HistoryUser, items: tuple[str, ...], source: str = ""):
+    def __init__(self, path: Path, kind: str, user: HistoryUser, items: tuple[str, ...], source: str = "",
+                 on_failure=None):
         self._path = path
+        self._on_failure = on_failure  # called once, the first time a record cannot be written
         self._base = {"operation": uuid.uuid4().hex, "kind": kind, "uid": user.uid,
                       "user": user.name, "items": list(items), "source": source}
         self.orphaned: list[str] = []
@@ -104,6 +107,8 @@ class HistoryWriter:
             finally:
                 os.close(fd)
         except OSError:
+            if not self.failed and self._on_failure:
+                self._on_failure()
             self.failed = True
 
 

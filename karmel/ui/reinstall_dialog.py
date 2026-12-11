@@ -13,6 +13,7 @@ from gi.repository import Adw, GLib, Gtk
 from karmel.backends.apt import AptBackend
 from karmel.backends.flatpak import FlatpakBackend
 from karmel.backends.snap import SnapBackend
+from karmel.core.model import Source
 from karmel.core.reinstall import ReinstallPreview, display_name, plan_reinstall
 from karmel.helper.protocol_reinstall import plan_from_reinstall
 from karmel.history import HistoryEntry
@@ -25,7 +26,7 @@ from karmel.ui.reinstall_text import (
     SNAPSHOT_LABEL, reinstall_confirm_text, reinstall_phase_text, reinstall_result_text, reinstall_sections,
 )
 
-_BACKENDS = {"apt": AptBackend, "snap": SnapBackend, "flatpak": FlatpakBackend}
+_BACKENDS = {Source.APT.wire: AptBackend, Source.SNAP.wire: SnapBackend, Source.FLATPAK.wire: FlatpakBackend}
 
 
 class ReinstallDialog(Adw.Dialog):

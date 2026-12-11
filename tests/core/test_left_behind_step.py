@@ -1,5 +1,7 @@
 """The Left-behind Entries Cleanup Step in the Removal Preview (any Source)."""
 
+from pathlib import Path
+
 from karmel.backends.base import SourceBackend
 from karmel.core.model import CleanupKind, InstalledItem, RemovalMode, Simulation, Source
 from karmel.core.planning import plan_removal
@@ -66,3 +68,26 @@ def test_without_a_system_root_there_is_no_step(fs):
     p = plan_removal(Backend(Source.SNAP), item, RemovalMode.REMOVE, machine=MachineFacts())
 
     assert p.cleanup_steps == ()
+
+
+def test_the_preview_lists_entries_this_removal_will_leave_dangling_beside_the_ones_dangling_now(apt_root, tmp_path):
+    from karmel.backends.apt import AptBackend
+
+    apt_root.add_installed("app")
+    apt_root.add_files("app", {"/usr/bin/app": ("x", 0o755)})
+    apt_root.add_installed("other")
+    apt_root.add_files("other", {"/usr/bin/other": ("x", 0o755)})
+    root, home = apt_root.build(), tmp_path / "home"
+    autostart = home / ".config/autostart"
+    autostart.mkdir(parents=True)
+    for name, program in (("mine", "/usr/bin/app"), ("fine", "/usr/bin/other"), ("old", "/opt/gone/prog")):
+        (autostart / f"{name}.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=X\nExec={program}\n")
+    backend = AptBackend(root)
+    item = next(i for i in backend.list_items() if i.name == "app")
+
+    preview = plan_removal(backend, item, RemovalMode.REMOVE, machine=MachineFacts(), system_root=root, home=home)
+
+    step = left_behind(preview)
+    assert [(Path(e.name).name, e.detail) for e in step.entries] == [
+        ("mine.desktop", "Autostart entry (will be left dangling by this Removal)"),
+        ("old.desktop", "Autostart entry")]

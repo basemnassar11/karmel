@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from karmel.core.reinstall import ReinstallPreview
 from karmel.i18n import _
+from karmel.ui.reasons import reason_text
 from karmel.launcher import Outcome, OutcomeKind
 from karmel.ui.operation_text import ResultText
 from karmel.ui.preview_text import ConfirmText
@@ -68,14 +69,14 @@ def reinstall_result_text(outcome: Outcome) -> ResultText:
     if kind is OutcomeKind.LOCK_BUSY:
         return ResultText(
             _("Another program is busy"),
-            _("{reason} Nothing changed. Wait for it to finish, then try again.").format(reason=outcome.message),
+            _("{reason} Nothing changed. Wait for it to finish, then try again.").format(reason=reason_text(outcome.code, outcome.params, outcome.message)),
             retry=True)
     if kind is OutcomeKind.BROKEN:
         return ResultText(_("The package system needs repair"),
                           f"{outcome.message} {outcome.state}".strip(), repair=True)
     if kind is OutcomeKind.REFUSED:
         return ResultText(_("Karmel could not reinstall this"),
-                          _("{reason} Nothing changed.").format(reason=outcome.message))
+                          _("{reason} Nothing changed.").format(reason=reason_text(outcome.code, outcome.params, outcome.message)))
     title = (_("The installation stopped part way") if kind is OutcomeKind.INTERRUPTED
              else _("The installation did not finish"))
     return ResultText(title, f"{outcome.message} {outcome.state}".strip(),
