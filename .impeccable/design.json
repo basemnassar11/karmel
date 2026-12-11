@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T11:12:00+03:00",
+  "title": "Design System: Karmel",
+  "extensions": {
+    "colorMeta": {
+      "system-accent": {
+        "role": "primary",
+        "displayName": "System Accent",
+        "canonical": "#3584e4",
+        "tonalRamp": ["#0b2545", "#133c6e", "#1c5499", "#266cc2", "#3584e4", "#66a3ed", "#a3c8f5", "#e4f0fc"]
+      },
+      "system-accent-hover": {
+        "role": "primary",
+        "displayName": "System Accent Hover",
+        "canonical": "#1c71d8",
+        "tonalRamp": ["#091e38", "#10325c", "#164885", "#1c5eb0", "#1c71d8", "#4d91e3", "#8cb9ef", "#dcebfa"]
+      },
+      "removal-red": {
+        "role": "primary",
+        "displayName": "Removal Red",
+        "canonical": "#e01b24",
+        "tonalRamp": ["#42080b", "#6b0d12", "#941219", "#bd171f", "#e01b24", "#ed585f", "#f5989c", "#fde3e4"]
+      },
+      "removal-red-hover": {
+        "role": "primary",
+        "displayName": "Removal Red Hover",
+        "canonical": "#c01c28",
+        "tonalRamp": ["#38080c", "#5c0d13", "#80131b", "#a31822", "#c01c28", "#d94f59", "#ea9298", "#fae1e3"]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas",
+        "canonical": "#fafafa",
+        "tonalRamp": ["#242424", "#3d3d3d", "#5e5e5e", "#828282", "#ababab", "#d1d1d1", "#ebebeb", "#fafafa"]
+      },
+      "card-surface": {
+        "role": "neutral",
+        "displayName": "Card Surface",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#242424", "#404040", "#636363", "#878787", "#b0b0b0", "#d6d6d6", "#f0f0f0", "#ffffff"]
+      },
+      "header-surface": {
+        "role": "neutral",
+        "displayName": "Header Surface",
+        "canonical": "#ebebeb",
+        "tonalRamp": ["#212121", "#3b3b3b", "#5c5c5c", "#808080", "#a6a6a6", "#cccccc", "#e0e0e0", "#f5f5f5"]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Ink Primary",
+        "canonical": "#2e3436",
+        "tonalRamp": ["#191c1d", "#2e3436", "#464e51", "#626b6f", "#828c90", "#a8b0b3", "#cfd4d6", "#eff1f2"]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#6e7376",
+        "tonalRamp": ["#232526", "#3a3d3f", "#53575a", "#6e7376", "#8c9194", "#adb1b3", "#d1d4d5", "#f0f1f2"]
+      },
+      "ink-on-accent": {
+        "role": "neutral",
+        "displayName": "Ink on Accent",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#262626", "#454545", "#696969", "#8c8c8c", "#b3b3b3", "#d6d6d6", "#f0f0f0", "#ffffff"]
+      },
+      "hairline-border": {
+        "role": "neutral",
+        "displayName": "Hairline Border",
+        "canonical": "#d8d8d8",
+        "tonalRamp": ["#242424", "#3e3e3e", "#5e5e5e", "#808080", "#a3a3a3", "#c4c4c4", "#d8d8d8", "#f2f2f2"]
+      }
+    },
+    "typographyMeta": {
+      "status-title": {
+        "displayName": "Status Title",
+        "purpose": "Centered titles inside Adw.StatusPage for scan failures, empty History, Preview errors, and Operation outcomes."
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Installed Item titles in inventory rows and primary button labels."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Standard copy for ActionRow and ExpanderRow titles, selectable fact values, and progress labels."
+      },
+      "caption-dim": {
+        "displayName": "Caption Dim",
+        "purpose": "Muted metadata via dim-label: subtitles, sizes, trust explanations, space summaries, and disabled confirm-bar reasons."
+      }
+    },
+    "shadows": [
+      {
+        "name": "none",
+        "value": "none",
+        "purpose": "All in-window surfaces rely on tonal contrast and 1px hairline borders."
+      },
+      {
+        "name": "native-dialog-sheet",
+        "value": "0 4px 24px rgba(0, 0, 0, 0.14)",
+        "purpose": "Native Adw.Dialog modal elevation handled by the window manager."
+      }
+    ],
+    "motion": [
+      {
+        "name": "adw-standard",
+        "value": "cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Native libadwaita transitions for OverlaySplitView sidebar reveal, Banner reveal, and ExpanderRow disclosure."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "dialog-default",
+        "value": "480px"
+      },
+      {
+        "name": "dialog-history",
+        "value": "520px"
+      },
+      {
+        "name": "window-default",
+        "value": "720px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Suggested Action Button",
+      "kind": "button",
+      "refersTo": "button-suggested",
+      "description": "Primary non-destructive action for Cleanup, Repair, Reinstall, Scan again, and outcome dismissal.",
+      "html": "<button class=\"ds-btn-suggested\">Clean up system</button>",
+      "css": ".ds-btn-suggested { font-family: Ubuntu, Cantarell, system-ui, sans-serif; font-size: 0.9375rem; font-weight: 700; background: #3584e4; color: #ffffff; border: none; border-radius: 6px; padding: 8px 16px; cursor: pointer; transition: background 150ms cubic-bezier(0.2, 0, 0, 1); } .ds-btn-suggested:hover { background: #1c71d8; } .ds-btn-suggested:active { background: #1a5fb4; } .ds-btn-suggested:focus-visible { outline: 2px solid #3584e4; outline-offset: 2px; }"
+    },
+    {
+      "name": "Destructive Action Button",
+      "kind": "button",
+      "refersTo": "button-destructive",
+      "description": "Final Removal confirmation button inside PreviewDialog.",
+      "html": "<button class=\"ds-btn-destructive\">Remove</button>",
+      "css": ".ds-btn-destructive { font-family: Ubuntu, Cantarell, system-ui, sans-serif; font-size: 0.9375rem; font-weight: 700; background: #e01b24; color: #ffffff; border: none; border-radius: 6px; padding: 8px 16px; cursor: pointer; width: 100%; transition: background 150ms cubic-bezier(0.2, 0, 0, 1); } .ds-btn-destructive:hover { background: #c01c28; } .ds-btn-destructive:active { background: #a51d2d; } .ds-btn-destructive:focus-visible { outline: 2px solid #e01b24; outline-offset: 2px; }"
+    },
+    {
+      "name": "Flat Icon Button",
+      "kind": "button",
+      "refersTo": "button-flat",
+      "description": "Subtle icon-only row action such as removing a configured AppImage folder.",
+      "html": "<button class=\"ds-btn-flat\" aria-label=\"Stop scanning this folder\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"currentColor\"><path d=\"M5 2h6v1h3v1H2V3h3V2zm-1 3h8v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5z\"/></svg></button>",
+      "css": ".ds-btn-flat { display: inline-flex; align-items: center; justify-content: center; background: transparent; color: #2e3436; border: none; border-radius: 6px; padding: 6px; cursor: pointer; } .ds-btn-flat:hover { background: rgba(46, 52, 54, 0.08); } .ds-btn-flat:active { background: rgba(46, 52, 54, 0.14); } .ds-btn-flat:focus-visible { outline: 2px solid #3584e4; outline-offset: 2px; }"
+    },
+    {
+      "name": "Linked Removal Mode Toggle",
+      "kind": "custom",
+      "refersTo": "button-suggested",
+      "description": "Segmented toggle switching between Remove and Remove completely in PreviewDialog.",
+      "html": "<div class=\"ds-linked\" role=\"group\" aria-label=\"Removal Mode\"><button class=\"ds-linked-btn ds-linked-active\">Remove</button><button class=\"ds-linked-btn\">Remove completely</button></div>",
+      "css": ".ds-linked { display: inline-flex; border: 1px solid #d8d8d8; border-radius: 6px; overflow: hidden; background: #ffffff; } .ds-linked-btn { font-family: Ubuntu, Cantarell, system-ui, sans-serif; font-size: 0.9375rem; font-weight: 500; color: #2e3436; background: transparent; border: none; padding: 6px 14px; cursor: pointer; } .ds-linked-btn + .ds-linked-btn { border-inline-start: 1px solid #d8d8d8; } .ds-linked-btn:hover { background: rgba(46, 52, 54, 0.06); } .ds-linked-btn:active, .ds-linked-active { background: rgba(46, 52, 54, 0.12); font-weight: 600; } .ds-linked-btn:focus-visible { outline: 2px solid #3584e4; outline-offset: -2px; }"
+    },
+    {
+      "name": "Inventory Row",
+      "kind": "card",
+      "refersTo": "inventory-row",
+      "description": "Main list row showing item heading, Source subtitle, Trust Rating, and installed size.",
+      "html": "<div class=\"ds-inv-row\" tabindex=\"0\"><div class=\"ds-inv-text\"><div class=\"ds-inv-title\">Firefox</div><div class=\"ds-inv-sub\">Snap · Web browser</div></div><div class=\"ds-inv-trust\">Trusted</div><div class=\"ds-inv-size\">264 MB</div></div>",
+      "css": ".ds-inv-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #ffffff; color: #2e3436; border-bottom: 1px solid #d8d8d8; font-family: Ubuntu, Cantarell, system-ui, sans-serif; cursor: pointer; } .ds-inv-row:hover { background: #f3f3f3; } .ds-inv-row:active { background: #e8e8e8; } .ds-inv-row:focus-visible { outline: 2px solid #3584e4; outline-offset: -2px; } .ds-inv-text { flex: 1; min-width: 0; } .ds-inv-title { font-size: 0.9375rem; font-weight: 700; line-height: 1.35; } .ds-inv-sub { font-size: 0.8125rem; color: #6e7376; line-height: 1.35; } .ds-inv-trust { font-size: 0.9375rem; color: #2e3436; } .ds-inv-size { font-size: 0.8125rem; color: #6e7376; }"
+    },
+    {
+      "name": "Cleanup Step Card",
+      "kind": "card",
+      "refersTo": "preference-card",
+      "description": "Adw.PreferencesGroup boxed list row with prefix checkbox and expandable cleanup detail.",
+      "html": "<div class=\"ds-pref-card\"><label class=\"ds-pref-row\"><input class=\"ds-check\" type=\"checkbox\" checked /><span class=\"ds-pref-copy\"><span class=\"ds-pref-title\">Unused Packages</span><span class=\"ds-pref-sub\">3 packages · 42.1 MB</span></span><svg class=\"ds-chev\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"currentColor\"><path d=\"M4.5 6l3.5 4 3.5-4z\"/></svg></label></div>",
+      "css": ".ds-pref-card { background: #ffffff; border: 1px solid #d8d8d8; border-radius: 12px; overflow: hidden; font-family: Ubuntu, Cantarell, system-ui, sans-serif; } .ds-pref-row { display: flex; align-items: center; gap: 12px; padding: 12px; cursor: pointer; color: #2e3436; } .ds-pref-row:hover { background: #f7f7f7; } .ds-pref-row:active { background: #efefef; } .ds-check { width: 16px; height: 16px; accent-color: #3584e4; } .ds-check:focus-visible { outline: 2px solid #3584e4; outline-offset: 2px; } .ds-pref-copy { flex: 1; display: flex; flex-direction: column; } .ds-pref-title { font-size: 0.9375rem; font-weight: 400; line-height: 1.4; } .ds-pref-sub { font-size: 0.8125rem; color: #6e7376; line-height: 1.35; } .ds-chev { color: #6e7376; }"
+    },
+    {
+      "name": "Filter & Search Entry",
+      "kind": "input",
+      "refersTo": "preference-card",
+      "description": "Expanding search field in the main window filter toolbar.",
+      "html": "<div class=\"ds-search-wrap\"><svg class=\"ds-search-ico\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"currentColor\"><path d=\"M6.5 2a4.5 4.5 0 1 0 2.83 8l3.33 3.34 1.06-1.06-3.34-3.33A4.5 4.5 0 0 0 6.5 2zm0 1.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6z\"/></svg><input class=\"ds-search\" type=\"search\" placeholder=\"Search name and description\" /></div>",
+      "css": ".ds-search-wrap { display: flex; align-items: center; gap: 6px; background: #ffffff; border: 1px solid #d8d8d8; border-radius: 6px; padding: 6px 10px; font-family: Ubuntu, Cantarell, system-ui, sans-serif; } .ds-search-wrap:focus-within { outline: 2px solid #3584e4; outline-offset: -1px; } .ds-search-ico { color: #6e7376; flex-shrink: 0; } .ds-search { border: none; background: transparent; color: #2e3436; font-size: 0.9375rem; width: 100%; outline: none; } .ds-search::placeholder { color: #6e7376; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Calm Workshop",
+    "overview": "Karmel behaves like a well-kept workbench inside Ubuntu rather than a loud third-party utility. Every Installed Item, Trust Rating, and Preview fact is laid out in stock GTK4 and libadwaita patterns so the user can inspect what is on their machine and confirm irreversible actions with a clear head. Zero custom CSS overrides or bespoke chrome compete with the desktop; the interface inherits the user's Ubuntu/GNOME light mode, dark mode, and system accent automatically.\n\nThis restraint is deliberate. Karmel rejects \"PC cleaner\" scareware—no pulsing red gauges, fake system-health scores, or alarmist alert badges—and rejects web-style gradients, heavy drop shadows, or decorative chrome that fights the native desktop. Urgency is reserved exclusively for real, verified moments: a destructive Removal confirmation, a broken-package Repair banner, or a Protected Item refusal.",
+    "keyCharacteristics": [
+      "Strictly native GTK4 + libadwaita widgets with zero custom `Gtk.CssProvider` styling.",
+      "Flat tonal layering between the window canvas and grouped preference cards.",
+      "Calm utilitarian controls where semantic color signals only primary intent (`suggested-action`) or destructive commitment (`destructive-action`).",
+      "Complete RTL mirroring through logical `start`/`end` alignment and margins across every window and dialog."
+    ],
+    "rules": [
+      {
+        "name": "The Semantic-Only Color Rule",
+        "body": "Never hardcode hex colors or inject custom CSS for UI surfaces; every colored state must come from libadwaita's semantic classes (`suggested-action`, `destructive-action`, `dim-label`) so light, dark, and high-contrast themes work without drift.",
+        "section": "colors"
+      },
+      {
+        "name": "The Single Red Button Rule",
+        "body": "Reserve `destructive-action` solely for the final \"Remove\" / \"Remove completely\" confirmation button inside a Preview dialog; never use red styling for Trust Ratings, banners, or row icons.",
+        "section": "colors"
+      },
+      {
+        "name": "The Flat Workbench Rule",
+        "body": "Never add custom drop shadows or glowing borders to rows, sidebars, or cards; separate hierarchy through `Adw.PreferencesGroup` tonal cards and `12px` spacing.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do rely exclusively on stock GTK4 and libadwaita widgets and semantic classes (`heading`, `dim-label`, `suggested-action`, `destructive-action`, `flat`, `linked`) so Ubuntu light, dark, and accent themes stay consistent.",
+      "Do use logical `margin_start`/`margin_end`, `Gtk.Align.START`/`END`, and `Gtk.PackType.END` on every container so RTL locales mirror cleanly.",
+      "Do pair every insensitive (disabled) confirmation button in a dialog confirm bar with a plain `dim-label` reason underneath it.",
+      "Do follow the 5-state Operation dialog flow (`working` → `result` → `operating` → `outcome` / `error`) inside `Adw.ToolbarView` with `480×560` or `480×520` content bounds.",
+      "Do keep `6px`, `8px`, and `12px` as the core spacing rhythm across toolbars, list rows, grids, and preference groups."
+    ],
+    "donts": [
+      "Don't add custom `Gtk.CssProvider` stylesheets, hardcoded hex colors, gradients, or manual box shadows to in-window widgets.",
+      "Don't use `destructive-action` red styling anywhere except the final Removal confirmation button in `PreviewDialog`.",
+      "Don't introduce \"PC cleaner\" visual clichés such as pulsing red gauges, percentage health meters, or alarmist severity badges.",
+      "Don't use physical `left`/`right` alignment or margins anywhere in `karmel/ui/`.",
+      "Don't replace `GLOSSARY.md` terms with informal synonyms in labels, headings, or status descriptions."
+    ]
+  }
+}
