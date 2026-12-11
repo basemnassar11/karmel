@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "karmel/**"
+      - "data/**"
+      - "debian/**"
+      - "pyproject.toml"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump (auto releases current version if untagged, otherwise bumps patch)"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'Release v')
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Debian packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debhelper dpkg-dev python3-pytest
+
+      - name: Resolve version and bump if needed
+        id: version
+        env:
+          REQUESTED_BUMP: ${{ inputs.bump || 'auto' }}
+        run: |
+          set -euo pipefail
+          CURRENT=$(python3 -c 'import re; print(re.search(r"^version\s*=\s*\"([^\"]+)\"", open("pyproject.toml").read(), re.M)[1])')
+          TAG_EXISTS=0
+          if git rev-parse -q --verify "refs/tags/v${CURRENT}" >/dev/null; then
+            TAG_EXISTS=1
+          fi
+
+          BUMP=""
+          if [ "$REQUESTED_BUMP" != "auto" ]; then
+            BUMP="$REQUESTED_BUMP"
+          elif [ "$TAG_EXISTS" -eq 1 ]; then
+            BUMP="patch"
+          fi
+
+          if [ -n "$BUMP" ]; then
+            MSG=$(git log -1 --pretty=%s)
+            VERSION=$(python3 scripts/bump_version.py "$BUMP" -m "$MSG")
+            BUMPED=true
+          else
+            DEB_VERSION=$(dpkg-parsechangelog -S Version)
+            if [ "$DEB_VERSION" != "$CURRENT" ]; then
+              echo "Version mismatch: pyproject.toml=$CURRENT debian/changelog=$DEB_VERSION" >&2
+              exit 1
+            fi
+            VERSION="$CURRENT"
+            BUMPED=false
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "bumped=${BUMPED}" >> "$GITHUB_OUTPUT"
+
+      - name: Run packaging and release tests
+        run: python3 -m pytest tests/test_packaging.py tests/test_release.py
+
+      - name: Build .deb package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          dpkg-buildpackage -us -uc -b
+          DEB="../karmel_${VERSION}_all.deb"
+          test -f "$DEB"
+          dpkg-deb -I "$DEB"
+          dpkg-deb -c "$DEB"
+          (cd .. && sha256sum "karmel_${VERSION}_all.deb" > SHA256SUMS)
+
+      - name: Commit version bump, tag, and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          BUMPED: ${{ steps.version.outputs.bumped }}
+        run: |
+          set -euo pipefail
+          if [ "$BUMPED" = "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pyproject.toml debian/changelog
+            git commit -m "Release v${VERSION} [skip ci]"
+            git push origin HEAD:main
+          fi
+          git tag -a "$TAG" -m "Karmel ${VERSION}"
+          git push origin "$TAG"
+          gh release create "$TAG" \
+            "../karmel_${VERSION}_all.deb" \
+            "../SHA256SUMS" \
+            --title "Karmel ${VERSION}" \
+            --generate-notes

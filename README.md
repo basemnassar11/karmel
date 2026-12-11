@@ -6,15 +6,45 @@ Karmel is licensed GPL-3.0-or-later. It supports Ubuntu 24.04 and 26.04 (see `do
 
 ## Install
 
-Build the package (no root needed), look inside it, then install it:
+### From GitHub Releases (recommended)
 
+Every application change publishes a new versioned `.deb` package on [GitHub Releases](https://github.com/basemnassar11/ubuntu-pm-karmel/releases/latest).
+
+1. Open the [latest release](https://github.com/basemnassar11/ubuntu-pm-karmel/releases/latest) and download `karmel_<version>_all.deb` (and optionally `SHA256SUMS`).
+2. *(Optional)* Verify the checksum:
+
+```bash
+sha256sum -c SHA256SUMS
 ```
+
+3. Install the package with `apt` (this also installs all required Ubuntu dependencies):
+
+```bash
+sudo apt install ./karmel_<version>_all.deb
+```
+
+To upgrade later, download the newer `.deb` from GitHub Releases and run `sudo apt install ./karmel_<version>_all.deb` again. To uninstall, run `sudo apt remove karmel`.
+
+If you use the GitHub CLI (`gh`), you can download and install the latest release directly:
+
+```bash
+gh release download --repo basemnassar11/ubuntu-pm-karmel --pattern 'karmel_*_all.deb'
+sudo apt install ./karmel_*_all.deb
+```
+
+### Build from source
+
+Build the package locally (no root needed), inspect it, then install it:
+
+```bash
 sudo apt install debhelper dpkg-dev           # build tools, once
-dpkg-buildpackage -us -uc -b                  # writes ../karmel_0.1.0_all.deb
-dpkg-deb -I ../karmel_0.1.0_all.deb           # control data: version and Depends
-dpkg-deb -c ../karmel_0.1.0_all.deb           # contents, modes and owners
-sudo apt install ../karmel_0.1.0_all.deb      # apt also installs the dependencies
+dpkg-buildpackage -us -uc -b                  # writes ../karmel_<version>_all.deb
+dpkg-deb -I ../karmel_*_all.deb               # control data: version and Depends
+dpkg-deb -c ../karmel_*_all.deb               # contents, modes and owners
+sudo apt install ../karmel_*_all.deb          # apt also installs the dependencies
 ```
+
+### What the package installs
 
 The package puts these in place, all owned by root:
 
