@@ -38,6 +38,16 @@ def test_apt_batch_treats_co_selected_dependent_as_selected_not_dependent_item(a
     assert not p.refused
 
 
+def test_the_batch_preview_carries_the_removal_facts_fingerprint(apt_root):
+    apt_root.add_installed("app", installed_size_kb=100)
+    backend = AptBackend(apt_root.build())
+    item = next(i for i in backend.list_items() if i.name == "app")
+
+    preview = plan_removal(backend, [item], RemovalMode.REMOVE, machine=MachineFacts())
+
+    assert preview.fingerprint == fingerprint(preview.selected_items, preview.mode, preview)
+
+
 def test_apt_batch_unticks_orphan_and_changes_fingerprint(apt_root):
     apt_root.add_installed("app-a", depends="lib-a", installed_size_kb=100)
     apt_root.add_installed("app-b", depends="lib-b", installed_size_kb=200)

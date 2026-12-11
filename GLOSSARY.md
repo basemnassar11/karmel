@@ -58,6 +58,10 @@ _Avoid_: Purge (the APT word, used only for APT)
 The simulated result of an **Operation**, shown before anything changes: what goes, what each **Cleanup Step** removes, what stops working, and the space freed. Nothing happens until the user confirms it.
 _Avoid_: Dry run, plan, summary
 
+**Removal Facts**:
+The complete simulated result of a **Removal**: the items it takes, their **Orphaned Dependencies** and **Dependent Items**, the files and **Cleanup Step** candidates, and the reasons it would be refused. The **Preview** and the helper's execution list are both rendered from it. Never shown to the user.
+_Avoid_: Plan, dry run, summary
+
 **Orphaned Dependency**:
 A package that becomes unneeded *because of* this **Removal**. Listed under "Removed along with it"; unticking one keeps it permanently.
 _Avoid_: Autoremovable, unused dependency

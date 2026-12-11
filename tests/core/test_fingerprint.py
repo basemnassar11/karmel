@@ -1,5 +1,7 @@
+from dataclasses import replace
+
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import InstalledItem, RemovalMode, Simulation, Source
+from karmel.core.model import FlatpakFacts, FlatpakKind, InstalledItem, RemovalMode, Simulation, Source
 
 
 def apt(name, version="1.0"):
@@ -43,3 +45,18 @@ def test_a_small_size_difference_inside_one_size_class_does_not_matter():
     b = fingerprint(apt("app"), RemovalMode.REMOVE, sim(space_freed=1024 * 1024 * 11))
 
     assert a == b
+
+
+def test_one_item_and_a_one_item_batch_have_the_same_shape():
+    assert fingerprint(apt("app"), RemovalMode.REMOVE, sim()) == fingerprint(
+        [apt("app")], RemovalMode.REMOVE, sim())
+
+
+def test_a_system_and_user_flatpak_of_one_ref_have_different_fingerprints():
+    facts = FlatpakFacts(
+        "app/org.example.App/x86_64/stable", FlatpakKind.APP, False, "flathub")
+    system = InstalledItem("org.example.App", "1.0", Source.FLATPAK, 0, True, flatpak=facts)
+    user = replace(system, flatpak=replace(facts, per_user=True))
+
+    assert fingerprint(system, RemovalMode.REMOVE, sim()) != fingerprint(
+        user, RemovalMode.REMOVE, sim())

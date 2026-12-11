@@ -52,6 +52,20 @@ def test_confirm_button_for_a_single_item():
     assert confirm_text(preview()).label == "Remove 1 item"
 
 
+def test_a_system_and_user_flatpak_of_one_ref_are_distinct_plan_targets():
+    facts = FlatpakFacts("app/org.example.App/x86_64/stable", FlatpakKind.APP, False, "flathub")
+    system = InstalledItem("org.example.App", "1", Source.FLATPAK, 0, True, flatpak=facts)
+    user = replace(system, flatpak=replace(facts, per_user=True))
+    batch = Preview(
+        item=system, items=(system, user), mode=RemovalMode.REMOVE,
+        orphaned_dependencies=(), kept_dependencies=(), dependent_items=(), space_freed=0,
+    )
+
+    plan = plan_from_preview(batch)
+
+    assert plan.targets == (("flatpak", facts.ref, False), ("flatpak", facts.ref, True))
+
+
 def test_space_freed_is_shown_as_an_estimate():
     assert space_text(preview(freed=400 * 1024)) == "About 409.6 kB will be freed"
 

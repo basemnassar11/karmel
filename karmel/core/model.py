@@ -62,6 +62,20 @@ FILE_SOURCES = (Source.APPIMAGE, Source.MANUAL)
 
 
 @dataclass(frozen=True)
+class ItemIdentity:
+    """The stable identity of an Installed Item across selection, plans and the fingerprint."""
+
+    source: Source
+    key: str  # the Flatpak ref, the file path, or the item's name
+    per_user: bool = False  # Flatpak only: the user installation, as opposed to the system one
+
+    @property
+    def target(self) -> tuple[str, str, bool]:
+        """The (source, key, per_user) triple the plan's targets carry."""
+        return (self.source.wire, self.key, self.per_user)
+
+
+@dataclass(frozen=True)
 class AptRepo:
     """One configured repository that offers an installed deb's exact version."""
 
@@ -200,14 +214,13 @@ class InstalledItem:
     wm_classes: tuple[str, ...] = ()  # StartupWMClass values
 
 
-def item_identity(item: InstalledItem) -> tuple[Source, str, str, str]:
-    """Canonical identity key for an InstalledItem across inventory, leftovers, and selection."""
-    return (
-        item.source,
-        item.name,
-        item.file_facts.path if item.file_facts else "",
-        item.flatpak.ref if item.flatpak else "",
-    )
+def item_identity(item: InstalledItem) -> ItemIdentity:
+    """One identity for an Installed Item: its Source, its Source's own key, and its installation."""
+    if item.flatpak:
+        return ItemIdentity(item.source, item.flatpak.ref, item.flatpak.per_user)
+    if item.file_facts:
+        return ItemIdentity(item.source, item.file_facts.path)
+    return ItemIdentity(item.source, item.name)
 
 
 class RemovalMode(enum.Enum):
@@ -372,6 +385,7 @@ class Preview:
     used_by: tuple[str, ...] = ()
     used_by_items: tuple[tuple[str, tuple[str, ...]], ...] = ()
     cleanup_steps: tuple[CleanupStep, ...] = ()
+    fingerprint: str = ""  # the opaque digest of the Removal Facts this Preview was projected from
 
     @property
     def selected_items(self) -> tuple[InstalledItem, ...]:

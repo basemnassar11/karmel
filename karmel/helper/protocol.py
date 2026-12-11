@@ -85,14 +85,6 @@ class StepResult:
             return None
 
 
-def _target_id(item: model.InstalledItem) -> str:
-    if item.source is Source.FLATPAK and item.flatpak:
-        return item.flatpak.ref
-    if item.source in model.FILE_SOURCES and item.file_facts:
-        return str(item.file_facts.path)
-    return item.name
-
-
 def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
                       ticked_steps: Collection[CleanupKind] | None = None) -> Plan:
     """The plan for a confirmed Preview: one or more items, the unticked dependencies, the
@@ -107,11 +99,11 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
         launchers = CleanupKind.LAUNCHERS_AND_ICONS in ticked_steps
         has_files = any(i.source in model.FILE_SOURCES for i in selected)
         cleanup_files = tuple(str(f.path) for f in preview.cleanup_files) if (has_files and launchers) else ()
-        targets = tuple((i.source.wire, _target_id(i), bool(i.flatpak and i.flatpak.per_user)) for i in selected)
+        targets = tuple(model.item_identity(i).target for i in selected)
         return Plan(
             action="remove", source="multi", mode=preview.mode,
             items=tuple(t[1] for t in targets), mark_explicit=preview.mark_explicit,
-            fingerprint=fingerprint(selected, preview.mode, preview), old_revisions=old,
+            fingerprint=preview.fingerprint or fingerprint(selected, preview.mode, preview), old_revisions=old,
             steps=tuple(n for n in STEPS["multi"] if n in names),
             user_data=tuple(str(p) for p in user_data),
             cleanup_files=cleanup_files, left_behind=confirmed, targets=targets,
@@ -128,7 +120,7 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
         "action": "remove", "source": source.wire, "mode": preview.mode,
         "items": (preview.item.flatpak.ref if flatpak else preview.item.name,),
         "mark_explicit": preview.mark_explicit,
-        "fingerprint": fingerprint(preview.item, preview.mode, preview), "old_revisions": old,
+        "fingerprint": preview.fingerprint or fingerprint(preview.item, preview.mode, preview), "old_revisions": old,
         "steps": tuple(n for n in STEPS[source.wire] if n in names),
         "user_data": tuple(str(p) for p in user_data), "left_behind": confirmed,
         "per_user": flatpak and preview.item.flatpak.per_user, **files,

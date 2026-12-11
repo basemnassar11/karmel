@@ -33,15 +33,6 @@ def _remove_path(path: Path, home: Path, user) -> tuple[bool, int, str]:
     return False, (max(free_space([path.parent]) - before, 0) if not err else 0), err
 
 
-def _ordered_labels(prepared: PreparedBatch) -> list[str]:
-    return [
-        *(["APT packages"] if prepared.apt_targets else []),
-        *prepared.snap_targets,
-        *(r.split("/")[1] for scope in (False, True) for r in prepared.fp_by_scope[scope]),
-        *(file_item(src, m).name for src, m in prepared.file_targets),
-    ]
-
-
 def _fail_batch(
     run: Run,
     code: Exit,
@@ -79,7 +70,7 @@ def remove_batch(run: Run, tools: Path) -> Exit:
     history.begin()
     removed: list[str] = []
     total_freed = 0
-    all_labels = _ordered_labels(prepared)
+    all_labels = list(prepared.facts.all_labels)
     done_units = 0
 
     def remaining_after_current() -> list[str]:

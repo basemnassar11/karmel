@@ -112,6 +112,7 @@ def _inspect(source: str, main: Path, cleanup: tuple[Path, ...], home: Path, roo
         "files": [[str(f.path), f.size, f.to_trash] for f in sim.files],
         "cleanup_files": [[str(f.path), f.size, f.to_trash] for f in sim.cleanup_files],
         "cannot_remove": sim.cannot_remove,
+        "refresh_caches": sim.refresh_caches,
         "names": [item.name, *([entry["StartupWMClass"]] if entry and entry.get("StartupWMClass") else [])],
         "unsafe": unsafe,
     }

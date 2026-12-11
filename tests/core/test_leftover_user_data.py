@@ -1,9 +1,10 @@
 """Leftover User Data: exact name matches in the current user's home, never shared."""
 
 import os
+from dataclasses import replace
 
 from karmel.core.leftovers import find_leftover_user_data
-from karmel.core.model import InstalledItem, RemovalMode, Source
+from karmel.core.model import FlatpakFacts, FlatpakKind, InstalledItem, RemovalMode, Source, item_identity
 
 
 def item(name, source=Source.APT, **kw):
@@ -106,3 +107,14 @@ def test_only_the_given_home_is_looked_in(fs, tmp_path):
     entries = find_leftover_user_data(item("blender"), [], fs.home, RemovalMode.REMOVE)
 
     assert [e.path for e in entries] == [fs.home / ".config/blender"]
+
+
+def test_system_and_user_flatpak_installs_of_one_ref_are_distinct(fs):
+    fs.directory("~/.var/app/org.example.App")
+    system = item("org.example.App", Source.FLATPAK, flatpak=FlatpakFacts(
+        ref="app/org.example.App/x86_64/stable", kind=FlatpakKind.APP, per_user=False, origin="flathub"))
+    user = replace(system, flatpak=replace(system.flatpak, per_user=True))
+
+    assert item_identity(system) != item_identity(user)
+    assert found(fs, system, [user]) == {}
+    assert found(fs, user, [system]) == {}

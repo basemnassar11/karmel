@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from gi.repository import GObject, Gtk
 
-from karmel.core.model import InstalledItem, Source, item_identity as item_key
+from karmel.core.model import InstalledItem, ItemIdentity, item_identity as item_key
 from karmel.i18n import _
 from karmel.ui.dialog_pages import set_accessible_label
 
@@ -21,7 +21,7 @@ class SelectionNotifier(GObject.Object):
 @dataclass
 class SelectionState:
     active: bool = False
-    keys: set[tuple[Source, str, str, str]] = field(default_factory=set)
+    keys: set[ItemIdentity] = field(default_factory=set)
 
     def toggle(self, item: InstalledItem) -> None:
         key = item_key(item)

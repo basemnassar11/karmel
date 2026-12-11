@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING
 
 from karmel.core.fingerprint import digest
 from karmel.core.model import CleanupStep, Simulation
-from karmel.core.planning import apt_cleanup_steps, flatpak_cleanup_steps, left_behind_step, snap_cleanup_steps
+from karmel.core.planning import left_behind_step
+from karmel.core.removal import apt_cleanup_steps, flatpak_cleanup_steps, snap_cleanup_steps
 from karmel.core.protected import MachineFacts
 
 if TYPE_CHECKING:  # the window and the helper pass the backends in; only the types are needed here
