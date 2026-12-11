@@ -14,7 +14,7 @@ from pathlib import Path
 from karmel.backends.snap import SNAPD_SOCKET, SnapBackend
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import RemovalMode
+from karmel.core.model import RemovalMode, item_data_names
 from karmel.helper.channel import Channel
 from karmel.helper.ops import Run, TRASH_NOTE, cancelled, changed, end, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import LEFT_BEHIND_STEP, SNAP_STEPS, Exit, Plan, PlanRejected, StepResult
@@ -57,7 +57,7 @@ def remove_snap(run: Run) -> Exit:
     history.details.update(  # what a Reinstall needs to put it back from the same channel
         version=item.version, build=item.version, channel=item.channel,
         confinement=item.snap.confinement, devmode=item.snap.devmode)
-    names = {item.name, *item.launcher_ids, *item.wm_classes}
+    names = item_data_names(item)
     try:  # text only: the helper reads nothing in the user's home as root
         user_data = [check_leftover_path(text, user.home, names) for text in plan.user_data]
     except UnsafePath as error:

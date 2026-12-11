@@ -6,7 +6,7 @@ from pathlib import Path
 
 from karmel.backends.apt import AptBackend
 from karmel.backends.file_removal import FilePlanner
-from karmel.core.model import RemovalMode
+from karmel.core.model import RemovalMode, item_identity
 from karmel.helper.apt_system import LockBusy, NotStarted
 from karmel.helper.batch_prepare import PreparedBatch, prepare_batch
 from karmel.helper.cleanup import run_steps
@@ -66,28 +66,38 @@ def remove_batch(run: Run, tools: Path) -> Exit:
     plan, channel, history, user, system = run.plan, run.channel, run.history, run.user, run.system
     root, home = run.root, user.home
     machine = machine_facts(run)
+    facts = prepared.facts
+    apt_targets = [i.name for i in facts.execution.apt_targets]
+    snap_targets = [i.name for i in facts.execution.snap_targets]
+    fp_by_scope = {
+        False: [i.flatpak.ref for i in facts.execution.flatpak_system],
+        True: [i.flatpak.ref for i in facts.execution.flatpak_user],
+    }
+    file_targets = [(i.source.wire, Path(item_identity(i).key)) for i in facts.execution.file_targets]
+    kept_names = list(facts.kept_names)
+    fp_unused_all = list(facts.execution.unused_refs)
 
     history.begin()
     removed: list[str] = []
     total_freed = 0
-    all_labels = list(prepared.facts.all_labels)
+    all_labels = list(facts.all_labels)
     done_units = 0
 
     def remaining_after_current() -> list[str]:
         return all_labels[done_units + 1:]
 
-    if prepared.apt_targets:
+    if apt_targets:
         channel.emit("phase", phase="changing", cancellable=False)
         free_before = free_space(under(system.root, APT_DIRS), system.root)
         started = False
-        apt_label = ", ".join(prepared.apt_targets)
+        apt_label = ", ".join(apt_targets)
         try:
-            if prepared.kept_names:
-                system.mark_manual(prepared.kept_names)
+            if kept_names:
+                system.mark_manual(kept_names)
                 step(channel, history, "keep")
             started = True
-            system.remove(prepared.apt_targets, plan.mode is RemovalMode.REMOVE_COMPLETELY,
-                          prepared.apt_expected, lambda d, t: channel.emit("progress", done=d, total=t))
+            system.remove(apt_targets, plan.mode is RemovalMode.REMOVE_COMPLETELY,
+                          facts.apt_expected, lambda d, t: channel.emit("progress", done=d, total=t))
         except LockBusy:
             return _fail_batch(run, Exit.LOCK_BUSY, "lock_busy",
                                "Another program is installing or removing software.",
@@ -99,22 +109,22 @@ def remove_batch(run: Run, tools: Path) -> Exit:
                 step(channel, history, "remove", "failed")
             return _fail_batch(run, code, status, f"The removal did not finish: {error}",
                                removed, apt_label, remaining_after_current(), total_freed)
-        if AptBackend(system.root).installed_items(prepared.apt_expected):
+        if AptBackend(system.root).installed_items(facts.apt_expected):
             step(channel, history, "remove", "failed")
             return _fail_batch(run, Exit.FAILED, "failed",
                                "The removal finished but some packages are still installed.",
                                removed, apt_label, remaining_after_current(), total_freed)
         freed = max(free_space(under(system.root, APT_DIRS), system.root) - free_before, 0)
         total_freed += freed
-        removed.extend(sorted(prepared.apt_expected))
-        step(channel, history, "remove", "done", freed, cleaned=sorted(prepared.apt_expected))
+        removed.extend(sorted(facts.apt_expected))
+        step(channel, history, "remove", "done", freed, cleaned=sorted(facts.apt_expected))
         done_units += 1
 
-    for snap_name in prepared.snap_targets:
+    for snap_name in snap_targets:
         channel.emit("phase", phase="changing", cancellable=True)
         if channel.cancel_requested():
             return end(run, "Removed.", stopped=True, space_freed=total_freed, removed=removed,
-                       marked_explicit=prepared.kept_names)
+                       marked_explicit=kept_names)
         channel.emit("phase", phase="changing", cancellable=False)
         assert prepared.snapd is not None and prepared.snap_backend is not None
         free_before = free_space(under(root, SNAP_DIRS), root)
@@ -151,12 +161,12 @@ def remove_batch(run: Run, tools: Path) -> Exit:
         done_units += 1
 
     for per_user in (False, True):
-        for ref in prepared.fp_by_scope[per_user]:
+        for ref in fp_by_scope[per_user]:
             app_name = ref.split("/")[1]
             channel.emit("phase", phase="changing", cancellable=True)
             if channel.cancel_requested():
                 return end(run, "Removed.", stopped=True, space_freed=total_freed, removed=removed,
-                           marked_explicit=prepared.kept_names)
+                           marked_explicit=kept_names)
             channel.emit("phase", phase="changing", cancellable=False)
             installations, transactions = _libflatpak(per_user, run.test_root, run.environ)
             measured = home if per_user else (run.test_root or SYSTEM_INSTALLATION)
@@ -195,12 +205,12 @@ def remove_batch(run: Run, tools: Path) -> Exit:
     files_deleted: list[str] = []
     files_failed: list[dict] = []
     file_gone: list[Path] = []
-    for src, main in prepared.file_targets:
+    for src, main in file_targets:
         label = file_item(src, main).name
         channel.emit("phase", phase="changing", cancellable=True)
         if channel.cancel_requested():
             return end(run, "Removed.", stopped=True, space_freed=total_freed, removed=removed,
-                       marked_explicit=prepared.kept_names)
+                       marked_explicit=kept_names)
         channel.emit("phase", phase="changing", cancellable=False)
         in_home, space, reason = _remove_path(main, home, user)
         if reason:
@@ -217,9 +227,9 @@ def remove_batch(run: Run, tools: Path) -> Exit:
     steps: list[StepResult] = []
     channel.emit("phase", phase="cleaning", cancellable=True)
     stopped = channel.cancel_requested()
-    if prepared.apt_targets and not stopped:
+    if apt_targets and not stopped:
         apt_steps, stopped = run_steps(
-            plan.steps, system, AptBackend(system.root), machine, prepared.previewed_apt,
+            plan.steps, system, AptBackend(system.root), machine, facts.previewed_apt,
             lambda r: step(channel, history, r.name, r.outcome, r.space_freed, r.reason, r.cleaned),
             lambda d, t: channel.emit("progress", done=d, total=t), channel.cancel_requested,
         )
@@ -229,13 +239,13 @@ def remove_batch(run: Run, tools: Path) -> Exit:
         r = old_revisions_step(plan.old_revisions, prepared.snapd, root)
         step(channel, history, r.name, r.outcome, r.space_freed, r.reason, r.cleaned)
         steps.append(r)
-    if prepared.fp_by_scope and UNUSED_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
-        for per_user, refs in prepared.fp_by_scope.items():
+    if fp_by_scope and UNUSED_STEP in plan.steps and not stopped and not (stopped := channel.cancel_requested()):
+        for per_user, refs in fp_by_scope.items():
             if not refs:
                 continue
             installations, transactions = _libflatpak(per_user, run.test_root, run.environ)
             measured = home if per_user else (run.test_root or SYSTEM_INSTALLATION)
-            scope_unused = [u for u in prepared.fp_unused_all if u.flatpak and u.flatpak.per_user == per_user]
+            scope_unused = [u for u in fp_unused_all if u.flatpak and u.flatpak.per_user == per_user]
 
             def _clean_fp() -> dict:
                 from karmel.backends.flatpak import FlatpakBackend
@@ -249,7 +259,7 @@ def remove_batch(run: Run, tools: Path) -> Exit:
             if r:
                 step(channel, history, r.name, r.outcome, r.space_freed, r.reason, r.cleaned)
                 steps.append(r)
-    if prepared.file_targets and plan.cleanup_files and not stopped and not (stopped := channel.cancel_requested()):
+    if file_targets and plan.cleanup_files and not stopped and not (stopped := channel.cancel_requested()):
         planner = FilePlanner(root, home)
         cleaned_paths: list[str] = []
         step_freed = 0
@@ -278,7 +288,7 @@ def remove_batch(run: Run, tools: Path) -> Exit:
     total = max(total_freed + sum(r.space_freed for r in steps), 0)
     return end(
         run, "Removed.", stopped=stopped, space_freed=total, removed=removed,
-        marked_explicit=prepared.kept_names, steps=[r.to_dict() for r in steps],
+        marked_explicit=kept_names, steps=[r.to_dict() for r in steps],
         trashed=trashed, user_data_failed=failed,
         files_trashed=files_trashed, files_deleted=files_deleted, files_failed=files_failed,
         trash_note=TRASH_NOTE if trashed or files_trashed else "",

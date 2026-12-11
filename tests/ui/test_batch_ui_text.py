@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 
-from karmel.core.model import InstalledItem, Preview, RemovalMode, Source
+from karmel.core.model import FlatpakFacts, FlatpakKind, InstalledItem, Preview, RemovalMode, Source
 from karmel.history import HistoryEntry, HistoryUser
 from karmel.ui.details_text import selection_summary
 from karmel.ui.history_text import describe_entry, describe_entry_items
@@ -35,6 +36,23 @@ def test_preview_header_and_refusal_lines_for_multi_item_batch():
     lines = refusal_lines(preview)
     assert any("custom" in line and "no record" in line for line in lines)
     assert any("spotify" in line and "other-snap" in line for line in lines)
+
+
+def test_selection_state_distinguishes_a_system_and_user_flatpak():
+    from karmel.ui.selection_bar import SelectionState
+
+    facts = FlatpakFacts("app/org.example.App/x86_64/stable", FlatpakKind.APP, False, "flathub")
+    system = InstalledItem("org.example.App", "1", Source.FLATPAK, 0, True, flatpak=facts)
+    user = replace(system, flatpak=replace(facts, per_user=True))
+    state = SelectionState()
+
+    state.toggle(system)
+
+    assert state.is_selected(system)
+    assert not state.is_selected(user)
+    state.toggle(user)
+    assert state.is_selected(system) and state.is_selected(user)
+    assert len(state.keys) == 2
 
 
 def test_selection_summary_counts_items_total_size_and_sources():

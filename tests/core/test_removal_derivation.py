@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import (
     CleanupEntry, CleanupKind, FileFacts, FileRemoval, FlatpakFacts, FlatpakKind, InstalledItem,
@@ -98,6 +100,15 @@ def test_cross_source_batch_derives_one_complete_record():
     assert "spotify" in facts.warnings[1] and "No backup is kept" in facts.warnings[1]
     assert facts.protected_hits == ()
     assert facts.fingerprint == fingerprint(facts.selected, facts.mode, facts)
+
+
+def test_a_request_that_does_not_match_the_apt_keep_is_rejected():
+    app = item("app")
+
+    with pytest.raises(ValueError):
+        derive_removal(
+            RemovalRequest((app,), RemovalMode.REMOVE, frozenset({"lib"})),
+            SourceReads(apt=AptRead(Simulation())), MachineFacts())
 
 
 def test_snap_used_by_is_subtracted_and_consumers_come_before_providers():

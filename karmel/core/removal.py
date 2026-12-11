@@ -7,7 +7,7 @@ the two adapters at the seam.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -15,7 +15,7 @@ from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.core.model import (
     CleanupEntry, CleanupKind, CleanupStep, FileRemoval, InstalledItem, ItemIdentity,
-    ProtectedHit, RemovalMode, Simulation, Source, item_identity,
+    ProtectedHit, RemovalMode, Simulation, Source, item_data_names, item_identity,
 )
 from karmel.core.protected import MachineFacts
 from karmel.i18n import _
@@ -83,6 +83,16 @@ class ExecutionFacts:
     unused_refs: tuple[InstalledItem, ...] = ()
 
 
+def previewed_apt_sets(
+    unused_packages: Iterable[str], leftover_config: Iterable[str],
+) -> dict[str, frozenset[str]]:
+    """The two APT package-step name sets, for the helper's fresh re-check."""
+    return {
+        "unused_packages": frozenset(unused_packages),
+        "leftover_config": frozenset(leftover_config),
+    }
+
+
 @dataclass(frozen=True)
 class RemovalFacts:
     """The complete simulated result of a Removal: the Preview and the helper's execution
@@ -122,20 +132,19 @@ class RemovalFacts:
     @property
     def previewed_apt(self) -> dict[str, frozenset[str]]:
         """The package names the two APT package steps showed, for the helper's fresh re-check."""
-        def names(kind: CleanupKind) -> frozenset[str]:
-            return frozenset(e.name for step in self.cleanup_steps if step.kind is kind for e in step.entries)
-
-        return {
-            "unused_packages": names(CleanupKind.UNUSED_PACKAGES),
-            "leftover_config": names(CleanupKind.LEFTOVER_CONFIG),
-        }
+        return previewed_apt_sets(
+            (e.name for step in self.cleanup_steps
+             if step.kind is CleanupKind.UNUSED_PACKAGES for e in step.entries),
+            (e.name for step in self.cleanup_steps
+             if step.kind is CleanupKind.LEFTOVER_CONFIG for e in step.entries),
+        )
 
     @property
     def all_names(self) -> set[str]:
         """The names the selected items' Leftover User Data may carry, for the helper's path check."""
         names: set[str] = set()
         for item in self.selected:
-            names |= {item.name, *item.launcher_ids, *item.wm_classes}
+            names |= item_data_names(item)
             if item.flatpak:
                 names.add(item.flatpak.ref.split("/")[1])
         return names
@@ -161,13 +170,13 @@ class RemovalFacts:
             if item.source is Source.APT:
                 details.append({
                     "item": item.name, "source": "apt",
-                    "names": sorted({item.name, *item.launcher_ids, *item.wm_classes}),
+                    "names": sorted(item_data_names(item)),
                     "details": {"version": item.version, "build": item.version},
                 })
             elif item.source is Source.SNAP:
                 details.append({
                     "item": item.name, "source": "snap",
-                    "names": sorted({item.name, *item.launcher_ids, *item.wm_classes}),
+                    "names": sorted(item_data_names(item)),
                     "details": {
                         "version": item.version, "build": item.version, "channel": item.channel,
                         "confinement": item.snap.confinement if item.snap else "",
@@ -223,6 +232,8 @@ def derive_removal(request: RemovalRequest, reads: SourceReads, machine: Machine
         orphans = sim.orphaned_dependencies
         kept = sim.kept_dependencies
         dependents = sim.dependent_items
+        if request.keep and not request.keep <= {i.name for i in kept}:
+            raise ValueError("The APT read did not keep every dependency the request named.")
         space_freed += sim.space_freed
         cleanup_steps.extend(apt_cleanup_steps(sim, machine))
         warnings.extend(reads.apt.warnings)
@@ -241,8 +252,8 @@ def derive_removal(request: RemovalRequest, reads: SourceReads, machine: Machine
                 used_by_items.append((item.name, remaining_users))
             warnings.append(snap_data_warning(item.name, request.mode))
             dependencies[item.name] = {u for u in sim.used_by if u in selected_snaps}
-        if reads.snap.old_revisions:
-            cleanup_steps.append(CleanupStep(CleanupKind.OLD_SNAP_REVISIONS, reads.snap.old_revisions))
+        cleanup_steps.extend(snap_cleanup_steps(
+            Simulation(old_revisions=reads.snap.old_revisions)))
         # Remove content consumers before the content slot providers they use.
         remaining_snaps = list(snap_items)
         ordered: list[InstalledItem] = []

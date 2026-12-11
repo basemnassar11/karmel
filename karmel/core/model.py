@@ -223,6 +223,11 @@ def item_identity(item: InstalledItem) -> ItemIdentity:
     return ItemIdentity(item.source, item.name)
 
 
+def item_data_names(item: InstalledItem) -> set[str]:
+    """The names the item's Leftover User Data may carry: its own, its launchers and window classes."""
+    return {item.name, *item.launcher_ids, *item.wm_classes}
+
+
 class RemovalMode(enum.Enum):
     """Either keep system configuration or remove it too (GLOSSARY.md: Removal Mode)."""
 

@@ -21,7 +21,7 @@ from karmel.backends.apt_health import describe_problem
 from karmel.backends.base import SimulationCancelled
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import RemovalMode
+from karmel.core.model import RemovalMode, item_data_names
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.batch_remove import remove_batch
 from karmel.helper.channel import Channel
@@ -154,7 +154,7 @@ def _remove(run: Run) -> Exit:
             raise PlanRejected(f"{wanted} is not installed.")
     item = installed[name]
     history.details.update(version=item.version, build=item.version)  # what a Reinstall compares with
-    names = {item.name, *item.launcher_ids, *item.wm_classes}
+    names = item_data_names(item)
     try:  # text only: the helper reads nothing in the user's home as root
         user_data = [check_leftover_path(text, user.home, names) for text in plan.user_data]
     except UnsafePath as error:

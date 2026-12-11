@@ -9,6 +9,7 @@ from karmel.core.fingerprint import fingerprint
 from karmel.core.model import RemovalMode, Source
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
+from karmel.core.removal import AptRead, RemovalRequest, SourceReads, derive_removal
 
 
 def names(items):
@@ -42,10 +43,14 @@ def test_the_batch_preview_carries_the_removal_facts_fingerprint(apt_root):
     apt_root.add_installed("app", installed_size_kb=100)
     backend = AptBackend(apt_root.build())
     item = next(i for i in backend.list_items() if i.name == "app")
+    simulation = backend.simulate_many([item], RemovalMode.REMOVE)
+    facts = derive_removal(
+        RemovalRequest((item,), RemovalMode.REMOVE),
+        SourceReads(apt=AptRead(simulation)), MachineFacts())
 
     preview = plan_removal(backend, [item], RemovalMode.REMOVE, machine=MachineFacts())
 
-    assert preview.fingerprint == fingerprint(preview.selected_items, preview.mode, preview)
+    assert preview.fingerprint == facts.fingerprint
 
 
 def test_apt_batch_unticks_orphan_and_changes_fingerprint(apt_root):

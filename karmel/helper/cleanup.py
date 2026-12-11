@@ -14,6 +14,7 @@ from karmel.backends.apt import AptBackend
 from karmel.backends.apt_health import describe_problem
 from karmel.core import protected
 from karmel.core.protected import MachineFacts
+from karmel.core.removal import previewed_apt_sets
 from karmel.helper.apt_system import AptSystem, LockBusy
 from karmel.helper.protocol import APT_STEPS, StepResult
 from karmel.helper.space import APT_DIRS, free_space, under
@@ -23,8 +24,8 @@ def previewed_sets(sim) -> dict[str, frozenset[str]]:
     """The packages the Preview showed the two package steps (the helper's own simulation, which the
     fingerprint has just proved equal to the Preview's). Read before the Removal, so that what the
     Removal itself leaves in the "rc" state (under "Remove") is never offered to the step."""
-    return {"unused_packages": frozenset(i.name for i in sim.unused_packages),
-            "leftover_config": frozenset(i.name for i in sim.leftover_config)}
+    return previewed_apt_sets(
+        (i.name for i in sim.unused_packages), (i.name for i in sim.leftover_config))
 
 
 def run_steps(

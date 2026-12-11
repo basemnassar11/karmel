@@ -32,45 +32,12 @@ from karmel.helper.user_files import UnsafePath, check_leftover_path, check_on_d
 
 @dataclass
 class PreparedBatch:
+    """The Removal Facts plus the live handles and ticked user data the executor needs."""
+
     facts: RemovalFacts
     snapd: SnapdClient | None
     snap_backend: SnapBackend | None
     user_data: list[Path]
-
-    @property
-    def apt_targets(self) -> list[str]:
-        return [i.name for i in self.facts.execution.apt_targets]
-
-    @property
-    def snap_targets(self) -> list[str]:
-        return [i.name for i in self.facts.execution.snap_targets]
-
-    @property
-    def fp_by_scope(self) -> dict[bool, list[str]]:
-        return {
-            False: [i.flatpak.ref for i in self.facts.execution.flatpak_system],
-            True: [i.flatpak.ref for i in self.facts.execution.flatpak_user],
-        }
-
-    @property
-    def file_targets(self) -> list[tuple[str, Path]]:
-        return [(i.source.wire, Path(item_identity(i).key)) for i in self.facts.execution.file_targets]
-
-    @property
-    def apt_expected(self) -> set[str]:
-        return self.facts.apt_expected
-
-    @property
-    def kept_names(self) -> list[str]:
-        return list(self.facts.kept_names)
-
-    @property
-    def previewed_apt(self) -> dict[str, frozenset[str]]:
-        return self.facts.previewed_apt
-
-    @property
-    def fp_unused_all(self) -> list[InstalledItem]:
-        return list(self.facts.execution.unused_refs)
 
 
 def _fp_item_to_dict(item: InstalledItem) -> dict:
@@ -274,17 +241,17 @@ def prepare_batch(run: Run) -> PreparedBatch | Exit:
 
     if list(facts.kept_names) != sorted(plan.mark_explicit):
         return changed(channel, history)
-    if facts.protected_hits:
-        names = ", ".join(hit.item.name for hit in facts.protected_hits)
-        raise PlanRejected(
-            f"This would remove something the computer needs: {names}.", "protected", names=names)
-    if facts.cannot_remove_items:
-        raise PlanRejected(facts.cannot_remove_items[0][1])
     for name, users in facts.used_by_items:
         if any(i.name == name and i.source is Source.SNAP for i in facts.selected):
             raise PlanRejected(
                 f"{name} is still used by {', '.join(users)}, which would stop working.")
         raise PlanRejected(f"{name} is still used by {', '.join(users)}.")
+    if facts.cannot_remove_items:
+        raise PlanRejected(facts.cannot_remove_items[0][1])
+    if facts.protected_hits:
+        names = ", ".join(hit.item.name for hit in facts.protected_hits)
+        raise PlanRejected(
+            f"This would remove something the computer needs: {names}.", "protected", names=names)
 
     if extra := set(cleanup_paths) - {f.path for f in facts.cleanup_files}:
         raise PlanRejected(f"{sorted(extra)[0]} is not one of the selected items' launchers or icons.")
