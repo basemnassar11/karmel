@@ -22,8 +22,11 @@ def secret(world):
 
 
 def tree(world, *extra):
-    """Every file and folder in the fixture root and home, to compare before and after."""
-    return sorted({str(p) for base in (world.root, world.home) for p in base.rglob("*")} | set(extra))
+    """Every file and folder in the fixture root and home, to compare before and after. Not /var/lib:
+    the History (var/lib/karmel) is the helper's own log, and a refusal is recorded there."""
+    return sorted({str(p) for base in (world.root, world.home) for p in base.rglob("*")
+                   if p.relative_to(base).parts[:2] not in (("var",), ("var", "lib"), ("var", "lib", "karmel"))
+                   and p.relative_to(base).parts[:3] != ("var", "lib", "karmel")} | set(extra))
 
 
 def refused(world, plan, **kw):

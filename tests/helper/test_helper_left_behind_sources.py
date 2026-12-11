@@ -1,7 +1,7 @@
 """Seam 2: the Left-behind Entries step runs after a Removal from any Source (snap, Flatpak, AppImage).
 
-The fake snapd does not delete the snap's files, so what a snap Removal newly leaves dangling
-is tested on the selection rule itself (points_into over a snap's Footprint).
+The fake snapd does not delete the snap's files, so what a snap Removal will leave dangling
+is tested on the scan itself (find_left_behind with a snap's Footprint as `gone`).
 """
 
 import dataclasses

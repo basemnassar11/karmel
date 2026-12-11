@@ -18,6 +18,7 @@ from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_install
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
 from karmel.helper.ops import CHANGED, Run, TRASH_NOTE, UserSide, cancelled, changed, end, finish, machine_facts, run_left_behind, step, trash_user_data
+from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import FLATPAK_STEPS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult
 from karmel.helper.space import free_space
 from karmel.helper.user_files import UnsafePath, check_leftover_path
@@ -50,8 +51,6 @@ def remove_flatpak(run: Run) -> Exit:
 
         if not plan.per_user:
             return work()
-        from karmel.helper.privdrop import run_as_user  # the one way to act as the user
-
         return run_as_user(user.uid, user.home, work, _child_env(user))
 
     try:

@@ -25,11 +25,16 @@ from karmel.core.model import RemovalMode
 from karmel.helper.apt_system import AptSystem, FixtureSystem, LockBusy, NotStarted
 from karmel.helper.channel import Channel
 from karmel.helper.cleanup import previewed_sets, run_steps
+from karmel.helper.file_items import TEST_TOOLS_VAR, remove_files
+from karmel.helper.flatpak_remove import remove_flatpak
 from karmel.helper.left_behind_cleanup import TEST_SYSTEMCTL_VAR, Commands
 from karmel.helper.ops import HISTORY_NOTE, Run, TRASH_NOTE, UserSide, cancelled, changed, end, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.protocol import ACTIONS, LEFT_BEHIND_STEP, Exit, PlanRejected, parse_plan
+from karmel.helper.reinstall import reinstall
+from karmel.helper.repair import repair
 from karmel.helper.snap_removal import remove_snap
 from karmel.helper.space import APT_DIRS, free_space, under
+from karmel.helper.system_cleanup import system_cleanup
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 from karmel.history import HistoryUser, HistoryWriter, history_path
 
@@ -117,21 +122,16 @@ def _run(argv: list[str], environ: Mapping[str, str], channel: Channel) -> Exit:
 def _dispatch(run: Run, mode: RunMode) -> Exit:
     plan, environ = run.plan, run.environ
     if plan.action == "repair":
-        from karmel.helper.repair import repair
         return repair(run)
     if plan.action == "cleanup":
-        from karmel.helper.system_cleanup import system_cleanup
         return system_cleanup(run)
     if plan.action == "reinstall":
-        from karmel.helper.reinstall import reinstall
         return reinstall(run)
     if plan.source == "snap":
         return remove_snap(run)
     if plan.source == "flatpak":
-        from karmel.helper.flatpak_remove import remove_flatpak
         return remove_flatpak(run)
     if plan.source != "apt":  # an AppImage or Manual Install: files, not packages
-        from karmel.helper.file_items import TEST_TOOLS_VAR, remove_files
         tools = Path(environ[TEST_TOOLS_VAR]) if mode.test_root and TEST_TOOLS_VAR in environ else Path("/usr/bin")
         return remove_files(run, tools)
     return _remove(run)

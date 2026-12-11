@@ -27,8 +27,8 @@ class Plan:
     restore_snapshot: bool = False  # Reinstall of a snap only: also restore snapd's backup snapshot
     # AppImage and Manual Install only: the ticked launchers, autostart entries and icons.
     cleanup_files: tuple[str, ...] = ()
-    # The Left-behind Entries the Preview showed, as (kind name, path, detail). The helper scans
-    # again after the Removal and only acts on what is still dangling (and on new ones).
+    # The Left-behind Entries the Preview showed (dangling now, or left dangling by this Removal), as
+    # (kind name, path, detail). The helper scans again after the Removal and only acts on those still dangling.
     left_behind: tuple[tuple[str, str, str], ...] = ()
     # The window's XDG_CURRENT_DESKTOP. The helper has no desktop session of its own, so it uses this
     # only to ADD Protected Items (the running desktop's packages); an empty one adds nothing.

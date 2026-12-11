@@ -14,6 +14,7 @@ from karmel.backends.flatpak import FlatpakBackend, PreviewChanged
 from karmel.core.reinstall import refusal, reinstall_fingerprint
 from karmel.helper.flatpak_remove import _child_env, _libflatpak
 from karmel.helper.ops import CHANGED, Run, cancelled, changed, finish, step
+from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import Exit, Plan, PlanRejected
 from karmel.history import HistoryEntry
 
@@ -32,8 +33,6 @@ def reinstall_flatpak(run: Run, entry: HistoryEntry, details: dict) -> Exit:
 
         if not plan.per_user:
             return work()
-        from karmel.helper.privdrop import run_as_user  # the one way to act as the user
-
         return run_as_user(user.uid, user.home, work, _child_env(user))
 
     try:
