@@ -2,7 +2,7 @@ import threading
 
 from gi.repository import GLib
 
-from karmel.core.checksums import ChecksumCache
+from karmel.backends.checksums import ChecksumCache
 from karmel.core.model import InstalledItem, Source
 from karmel.ui.checksum_worker import ChecksumWorker
 

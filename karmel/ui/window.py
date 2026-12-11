@@ -9,7 +9,7 @@ from gi.repository import Adw, Gio, GObject, Gtk
 
 from karmel.backends.apt_health import describe_problem
 from karmel.core.browse import SortKey, View, browse, ratings_available
-from karmel.core.checksums import ChecksumCache, default_cache_path
+from karmel.backends.checksums import ChecksumCache, default_cache_path
 from karmel.core.inventory import Inventory
 from karmel.core.model import ChecksumCheck, InstalledItem, Source, TrustRating
 from karmel.i18n import _

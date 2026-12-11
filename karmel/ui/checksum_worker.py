@@ -8,7 +8,7 @@ from pathlib import Path
 
 from gi.repository import GLib
 
-from karmel.core.checksums import ChecksumCache, lower_io_priority, verify_items
+from karmel.backends.checksums import ChecksumCache, lower_io_priority, verify_items
 from karmel.core.model import ChecksumCheck, InstalledItem
 
 
