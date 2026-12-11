@@ -11,15 +11,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from karmel.core import model
 from karmel.core.fingerprint import digest
+from karmel.core.model import Source
 from karmel.history import HistoryEntry
 from karmel.i18n import _
 
 if TYPE_CHECKING:
     from karmel.backends.base import SourceBackend
 
-REINSTALLABLE = ("apt", "snap", "flatpak")  # the Sources' wire names (helper/protocol.py)
-FILE_SOURCES = ("appimage", "manual")
+REINSTALLABLE = tuple(s.wire for s in (Source.APT, Source.SNAP, Source.FLATPAK))  # wire names, as History records them
+FILE_SOURCES = tuple(s.wire for s in model.FILE_SOURCES)
 
 
 @dataclass(frozen=True)

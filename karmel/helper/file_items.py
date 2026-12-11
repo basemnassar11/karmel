@@ -34,7 +34,6 @@ from karmel.helper.protocol import LEFT_BEHIND_STEP, Exit, Plan, PlanRejected
 from karmel.helper.user_files import UnsafePath, check_leftover_path, check_on_disk, trash_paths
 
 TEST_TOOLS_VAR = "KARMEL_HELPER_TEST_TOOLS"  # test mode only: a folder of fake cache tools
-_SOURCES = {"appimage": Source.APPIMAGE, "manual": Source.MANUAL}
 
 
 class Changed(Exception):
@@ -89,7 +88,7 @@ def check_system_path(path: Path, root: Path, owned: set[str]) -> None:
 
 def _item(source: str, main: Path) -> InstalledItem:
     name = item_name(main) if source == "appimage" else (main.stem if main.suffix == ".desktop" else main.name)
-    return InstalledItem(name, "", _SOURCES[source], 0, True, file_facts=FileFacts(str(main), ""))
+    return InstalledItem(name, "", Source.from_wire(source), 0, True, file_facts=FileFacts(str(main), ""))
 
 
 def _inspect(source: str, main: Path, cleanup: tuple[Path, ...], home: Path, root: Path) -> dict:

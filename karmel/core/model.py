@@ -21,6 +21,19 @@ class Source(enum.Enum):
     def label(self) -> str:
         return self.value
 
+    @property
+    def wire(self) -> str:
+        """The name the plan and the History use for it: "apt", "snap", "flatpak", "appimage", "manual"."""
+        return self.name.lower()
+
+    @classmethod
+    def from_wire(cls, text: str) -> Source:
+        return cls[text.upper()]
+
+
+# An AppImage or Manual Install is files, not packages.
+FILE_SOURCES = (Source.APPIMAGE, Source.MANUAL)
+
 
 class TrustRating(enum.Enum):
     """How far an item can be trusted, worst last. Computed by the trust engine."""
@@ -33,6 +46,19 @@ class TrustRating(enum.Enum):
     @property
     def label(self) -> str:
         return self.value
+
+    @property
+    def wire(self) -> str:
+        """The name the plan and the History use for it: "apt", "snap", "flatpak", "appimage", "manual"."""
+        return self.name.lower()
+
+    @classmethod
+    def from_wire(cls, text: str) -> Source:
+        return cls[text.upper()]
+
+
+# An AppImage or Manual Install is files, not packages.
+FILE_SOURCES = (Source.APPIMAGE, Source.MANUAL)
 
 
 @dataclass(frozen=True)

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from karmel.core.fingerprint import fingerprint
+from karmel.core import model
 from karmel.core.model import CleanupKind, Preview, RemovalMode, Source
 from karmel.core.repair import RepairPreview
 from karmel.helper.protocol_reinstall import parse_reinstall
@@ -33,7 +34,7 @@ ACTIONS = ("remove", "cleanup", "reinstall", "repair")
 IMPLEMENTED = ("remove", "reinstall", "repair", "cleanup")
 MAX_PLAN_BYTES = 128 * 1024
 # An AppImage or Manual Install plan names its item by absolute path (items[0]), not by name.
-FILE_SOURCES = ("appimage", "manual")
+FILE_SOURCES = tuple(s.wire for s in model.FILE_SOURCES)
 
 
 class Exit(enum.IntEnum):
@@ -48,7 +49,7 @@ class Exit(enum.IntEnum):
     INTERRUPTED = 5  # stopped part way; the result line says what state it left
 
 
-SOURCES = ("apt", "snap", "flatpak", *FILE_SOURCES)
+SOURCES = tuple(s.wire for s in Source)
 _KEYS = {"version", "action", "source", "mode", "items", "mark_explicit", "fingerprint", "old_revisions", "steps"}
 # user_data, cleanup_files and left_behind absent mean none; per_user is for Flatpak only;
 # history and restore_snapshot are a Reinstall's.
@@ -88,8 +89,6 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
     left ticked (none by default: never silent). An AppImage or Manual Install is named by its path."""
     source = preview.item.source
     flatpak = source is Source.FLATPAK
-    if source not in (Source.APT, Source.SNAP, Source.FLATPAK, Source.APPIMAGE, Source.MANUAL):
-        raise ValueError("only APT, Snap, Flatpak, AppImage and Manual Install Removals reach the helper in this version")
     if ticked_steps is None:
         ticked_steps = [s.kind for s in preview.cleanup_steps if s.ticked]
     names = {k.name.lower() for k in ticked_steps}
@@ -101,11 +100,11 @@ def plan_from_preview(preview: Preview, user_data: Iterable[Path] = (),
                  "cleanup_files": tuple(str(f.path) for f in preview.cleanup_files) if launchers else ()}
     confirmed = _left_behind_ticked(preview.cleanup_steps, ticked_steps)
     return Plan(**{
-        "action": "remove", "source": source.name.lower(), "mode": preview.mode,
+        "action": "remove", "source": source.wire, "mode": preview.mode,
         "items": (preview.item.flatpak.ref if flatpak else preview.item.name,),
         "mark_explicit": preview.mark_explicit,
         "fingerprint": fingerprint(preview.item, preview.mode, preview), "old_revisions": old,
-        "steps": tuple(n for n in STEPS[source.name.lower()] if n in names),
+        "steps": tuple(n for n in STEPS[source.wire] if n in names),
         "user_data": tuple(str(p) for p in user_data), "left_behind": confirmed,
         "per_user": flatpak and preview.item.flatpak.per_user, **files,
     })
