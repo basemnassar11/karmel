@@ -89,8 +89,12 @@ def result_text(outcome: Outcome) -> ResultText:
         n = len(outcome.removed)
         # ponytail: no ngettext until translations start.
         names = ", ".join(outcome.removed)
-        removed = (_("1 item was removed ({names}).") if n == 1
-                   else _("{n} items were removed ({names}).")).format(n=n, names=names)
+        if n == 0:
+            removed = _("No items were removed.")
+        elif n == 1:
+            removed = _("1 item was removed ({names}).").format(names=names)
+        else:
+            removed = _("{n} items were removed ({names}).").format(n=n, names=names)
         freed = (_("{size} was freed.").format(size=GLib.format_size(outcome.space_freed))
                  if outcome.space_freed > 0 else _("No space was freed."))
         # The Removal is done whatever its Cleanup Steps did; each step says what it did.

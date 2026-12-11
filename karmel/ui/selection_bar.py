@@ -7,18 +7,9 @@ from dataclasses import dataclass, field
 
 from gi.repository import GObject, Gtk
 
-from karmel.core.model import InstalledItem, Source
+from karmel.core.model import InstalledItem, Source, item_identity as item_key
 from karmel.i18n import _
 from karmel.ui.dialog_pages import set_accessible_label
-
-
-def item_key(item: InstalledItem) -> tuple[Source, str, str, str]:
-    return (
-        item.source,
-        item.name,
-        item.file_facts.path if item.file_facts else "",
-        item.flatpak.ref if item.flatpak else "",
-    )
 
 
 class SelectionNotifier(GObject.Object):
@@ -67,7 +58,6 @@ def build_selection_bar(
     clear.connect("clicked", lambda _b: on_clear())
 
     remove = Gtk.Button(label=_("Remove…"), sensitive=False)
-    remove.add_css_class("destructive-action")
     remove.connect("clicked", lambda _b: on_remove())
     set_accessible_label(remove, _("Remove selected items"))
 
@@ -122,8 +112,7 @@ class SelectionController:
         self._on_open_batch = on_open_batch
 
     def selected_items(self) -> list[InstalledItem]:
-        by_key = {item_key(i): i for i in self._all_items()}
-        return [by_key[k] for k in self.state.keys if k in by_key]
+        return [i for i in self._all_items() if item_key(i) in self.state.keys]
 
     def sync(self) -> None:
         selected = self.selected_items()

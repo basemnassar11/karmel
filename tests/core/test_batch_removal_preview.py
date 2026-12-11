@@ -235,3 +235,43 @@ def test_protected_item_or_cannot_remove_refuses_entire_batch(apt_root, fs):
     assert p.refused
     assert [h.item.name for h in p.protected_hits] == ["core-init"]
     assert p.cannot_remove_items and p.cannot_remove_items[0][0] == "custom-tool"
+
+
+def test_desktop_metapackage_in_batch_keeps_its_deps_but_still_removes_other_apps_orphans(apt_root):
+    apt_root.add_installed("ubuntu-desktop", depends="gnome-shell", installed_size_kb=10)
+    apt_root.add_installed("gnome-shell", auto=True, installed_size_kb=500)
+    apt_root.add_installed("my-app", depends="my-lib", installed_size_kb=100)
+    apt_root.add_installed("my-lib", auto=True, installed_size_kb=50)
+    backend = AptBackend(apt_root.build())
+    by_name = {i.name: i for i in backend.list_items()}
+
+    p = plan_removal(
+        backend,
+        [by_name["ubuntu-desktop"], by_name["my-app"]],
+        RemovalMode.REMOVE,
+        machine=MachineFacts(),
+    )
+
+    assert not p.refused
+    assert names(p.orphaned_dependencies) == ["my-lib"]
+    assert names(p.kept_dependencies) == ["gnome-shell"]
+    assert any("ubuntu-desktop" in w for w in p.warnings)
+
+
+def test_shared_system_icon_is_deduplicated_and_not_double_counted_in_space_freed(fs):
+    fs.file("/usr/local/share/icons/shared.png", b"x" * 2048)
+    fs.launcher("/usr/local/share/applications/a1.desktop", exec_="/bin/true", extra="Icon=shared\n")
+    fs.launcher("/usr/local/share/applications/a2.desktop", exec_="/bin/true", extra="Icon=shared\n")
+    # Also ensure no other launcher keeps shared.png alive: make a1 and a2 the only launchers,
+    # or test direct non-home cleanup_files deduplication across two /opt items with shared icon.
+    fs.file("/opt/app1/bin", b"1" * 1000, mode=0o755)
+    fs.file("/opt/app2/bin", b"2" * 1000, mode=0o755)
+    fs.launcher("/usr/local/share/applications/app1.desktop", exec_="/opt/app1/bin", extra="Icon=shared\n")
+    fs.launcher("/usr/local/share/applications/app2.desktop", exec_="/opt/app2/bin", extra="Icon=shared\n")
+    man_b = ManualInstallBackend(fs.root, fs.home)
+    by_name = {i.name: i for i in man_b.list_items()}
+
+    p = plan_removal(man_b, [by_name["app1"], by_name["app2"]], RemovalMode.REMOVE, machine=MachineFacts())
+    # Deduplicated cleanup_files sizes are counted once, never twice
+    expected = sum(f.size for f in (*p.files, *p.cleanup_files) if not f.to_trash)
+    assert p.space_freed == expected

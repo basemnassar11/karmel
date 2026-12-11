@@ -200,6 +200,16 @@ class InstalledItem:
     wm_classes: tuple[str, ...] = ()  # StartupWMClass values
 
 
+def item_identity(item: InstalledItem) -> tuple[Source, str, str, str]:
+    """Canonical identity key for an InstalledItem across inventory, leftovers, and selection."""
+    return (
+        item.source,
+        item.name,
+        item.file_facts.path if item.file_facts else "",
+        item.flatpak.ref if item.flatpak else "",
+    )
+
+
 class RemovalMode(enum.Enum):
     """Either keep system configuration or remove it too (GLOSSARY.md: Removal Mode)."""
 

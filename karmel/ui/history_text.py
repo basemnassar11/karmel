@@ -98,8 +98,8 @@ class EntryItemText:
 
 
 def describe_entry_items(entry: HistoryEntry) -> tuple[EntryItemText, ...]:
-    """Per-item Reinstall rows for an expanded multi-item Removal record."""
-    if entry.kind != "remove" or len(entry.items) <= 1:
+    """Per-item Reinstall rows for an expanded finished multi-item Removal record."""
+    if entry.kind != "remove" or entry.status != "done" or len(entry.items) <= 1:
         return ()
     rows: list[EntryItemText] = []
     for raw_item in entry.items:

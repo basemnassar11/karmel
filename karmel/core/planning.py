@@ -42,13 +42,6 @@ def plan_removal(
         return plan_batch_removal(
             backend, item, mode, keep, progress, cancelled,
             machine=machine, inventory=inventory, home=home, system_root=system_root,
-            apt_cleanup_steps_fn=apt_cleanup_steps,
-            snap_cleanup_steps_fn=snap_cleanup_steps,
-            flatpak_cleanup_steps_fn=flatpak_cleanup_steps,
-            file_cleanup_steps_fn=_file_cleanup_steps,
-            left_behind_step_fn=left_behind_step,
-            metapackage_warning_fn=_metapackage_warning,
-            snap_data_warning_fn=_snap_data_warning,
         )
     if isinstance(backend, Mapping):
         backend = backend[item.source]

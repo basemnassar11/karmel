@@ -137,7 +137,7 @@ def test_batch_fails_fast_when_an_item_fails_leaving_later_items_and_cleanup_unt
     root, fp_state, app_file, _launcher, root_opt, user_data_dir, plan = _build_world(
         apt_root, snapd, fs, user_home, tmp_path,
     )
-    snapd.fail = "snapd failed"
+    snapd.fail = lambda _r, _b: "snapd failed"
     env = {
         "KARMEL_HELPER_TEST_SNAPD": str(snapd.socket),
         "KARMEL_HELPER_TEST_FLATPAK": str(fp_state),
@@ -151,6 +151,9 @@ def test_batch_fails_fast_when_an_item_fails_leaving_later_items_and_cleanup_unt
 
     assert res.code == Exit.FAILED
     assert res.result["status"] == "failed"
+    assert res.result["failed_item"] == "spotify"
+    assert "vlc" in res.result["state"] and "spotify" in res.result["state"] and "Not started:" in res.result["state"]
+    assert res.result["removed"] == ["vlc"]
     # APT ran before Snap, so vlc is gone, but Snap failed so Flatpak/files/Cleanup Steps did NOT run
     assert not any(i.name == "vlc" for i in AptBackend(root).list_items())
     assert any(i.name == "unused-old" for i in AptBackend(root).list_items())
@@ -245,3 +248,40 @@ def test_multi_plan_validation_rejects_malformed_targets():
     ]:
         with pytest.raises(PlanRejected):
             parse_plan(json.dumps(bad).encode(), "remove")
+
+
+def test_batch_removes_co_selected_snap_consumer_before_provider_and_flatpak_app_before_runtime(
+    apt_root, snapd, tmp_path,
+):
+    root = apt_root.build()
+    snapd.add_snap("gnome-platform")
+    snapd.add_snap("calc")
+    snapd.connect("calc", "content", slot_snap="gnome-platform")
+    snapd.start()
+
+    fp_state = tmp_path / "flatpak.json"
+    fp_state.write_text(json.dumps({"installations": [
+        {"per_user": False, "refs": [_fp_runtime().spec(), _fp_app("org.example.One").spec()]},
+    ]}))
+
+    snap_b = SnapBackend(snapd.socket)
+    fp_b = FlatpakBackend(lambda: state_providers(fp_state)[0]())
+    # Deliberately select provider/runtime BEFORE consumer/app
+    selected = [
+        next(i for i in snap_b.list_items() if i.name == "gnome-platform"),
+        next(i for i in snap_b.list_items() if i.name == "calc"),
+        next(i for i in fp_b.list_items() if i.name == "org.freedesktop.Platform"),
+        next(i for i in fp_b.list_items() if i.name == "org.example.One"),
+    ]
+    preview = plan_removal({Source.SNAP: snap_b, Source.FLATPAK: fp_b}, selected, RemovalMode.REMOVE, machine=MachineFacts())
+    assert not preview.refused
+    plan = plan_from_preview(preview)
+    env = {"KARMEL_HELPER_TEST_SNAPD": str(snapd.socket), "KARMEL_HELPER_TEST_FLATPAK": str(fp_state)}
+
+    res = run_helper(root, "remove", stdin=plan_json(plan), env=env)
+    assert res.code == Exit.OK, res.stderr
+    assert snapd.posts[:2] == [
+        ("/v2/snaps/calc", {"action": "remove"}),
+        ("/v2/snaps/gnome-platform", {"action": "remove"}),
+    ]
+    assert json.loads(fp_state.read_text())["installations"][0]["refs"] == []

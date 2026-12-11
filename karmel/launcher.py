@@ -180,6 +180,7 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
     if kind is not None and kind is not OutcomeKind.DONE and code != Exit.OK:
         return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")),
                        code=str(result.get("reason_code", "")),
+                       removed=tuple(n for n in result.get("removed", []) if isinstance(n, str)),
                        params={str(k): str(v) for k, v in p.items()} if isinstance(p := result.get("reason_params"), dict) else {})
     # No result line, or one that contradicts the exit code: say what is known, not a guess.
     return Outcome(OutcomeKind.FAILED, _("The helper stopped without a clear result. {detail}").format(

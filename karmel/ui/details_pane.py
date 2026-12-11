@@ -122,7 +122,6 @@ class DetailsPane(Adw.Bin):
         self._sel_remove_cb: Callable[[], None] = lambda: None
         self._sel_remove_btn = Gtk.Button(label=_("Remove…"), halign=Gtk.Align.START)
         self._sel_remove_btn.add_css_class("pill")
-        self._sel_remove_btn.add_css_class("destructive-action")
         self._sel_remove_btn.connect("clicked", lambda _b: self._sel_remove_cb())
 
         hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,

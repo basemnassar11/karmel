@@ -1,3 +1,9 @@
+karmel (0.3.0) noble; urgency=medium
+
+  * Add multiselect batch Removal across Sources (#48)
+
+ -- Basem Nassar <basemnassar11@users.noreply.github.com>  Fri, 11 Dec 2026 15:47:26 +0000
+
 karmel (0.2.1) noble; urgency=medium
 
   * Polish UI layout, icon fallback, empty repair state, and RTL/markup hardening

@@ -142,6 +142,7 @@ def prepare_batch(run: Run) -> PreparedBatch | Exit:
         except _UNREADABLE:
             raise PlanRejected("snapd is not answering, so no snap can be removed.") from None
         selected_snap_set = set(snap_targets)
+        snap_deps: dict[str, set[str]] = {}
         for name in snap_targets:
             item = installed_snaps.get(name)
             if item is None:
@@ -153,6 +154,7 @@ def prepare_batch(run: Run) -> PreparedBatch | Exit:
             remaining_users = [u for u in sim.used_by if u not in selected_snap_set]
             if remaining_users:
                 raise PlanRejected(f"{name} is still used by {', '.join(remaining_users)}, which would stop working.")
+            snap_deps[name] = {u for u in sim.used_by if u in selected_snap_set}
             space_freed += sim.space_freed
             selected_items.append(item)
             names_for = sorted({item.name, *item.launcher_ids, *item.wm_classes})
@@ -160,6 +162,15 @@ def prepare_batch(run: Run) -> PreparedBatch | Exit:
             item_meta.append({"item": item.name, "source": "snap", "names": names_for, "details": {
                 "version": item.version, "build": item.version, "channel": item.channel,
                 "confinement": item.snap.confinement, "devmode": item.snap.devmode}})
+        # Remove content consumers before the content slot providers they use.
+        ordered_snaps: list[str] = []
+        remaining_snaps = list(snap_targets)
+        while remaining_snaps:
+            ready = [s for s in remaining_snaps if not (snap_deps[s] - set(ordered_snaps))]
+            picked = ready[0] if ready else remaining_snaps[0]
+            ordered_snaps.append(picked)
+            remaining_snaps.remove(picked)
+        snap_targets = ordered_snaps
         try:
             disabled = snap_backend.old_revisions(besides=selected_snap_set)
         except _UNREADABLE:
@@ -171,6 +182,9 @@ def prepare_batch(run: Run) -> PreparedBatch | Exit:
     fp_by_scope: dict[bool, list[str]] = {False: [], True: []}
     for ref, per_user in fp_targets:
         fp_by_scope[per_user].append(ref)
+    for per_user in fp_by_scope:
+        # Remove apps before runtimes so co-selected runtimes are unused when removed.
+        fp_by_scope[per_user].sort(key=lambda r: (0 if r.startswith("app/") else 1, r))
     for per_user, refs in fp_by_scope.items():
         if not refs:
             continue

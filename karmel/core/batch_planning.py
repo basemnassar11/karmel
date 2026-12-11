@@ -28,21 +28,6 @@ def _backend_for(backends: SourceBackend | Mapping[Source, SourceBackend], sourc
     return backends
 
 
-def _item_footprint(item: InstalledItem, dependents: Sequence[InstalledItem],
-                    orphans: Sequence[InstalledItem], sim: Simulation,
-                    root: Path, home: Path | None) -> Footprint:
-    if item.source is Source.APT:
-        return reduce(or_, (apt_footprint(root, i.name, i.launcher_ids)
-                            for i in (item, *orphans, *dependents)))
-    if item.source is Source.SNAP:
-        return snap_footprint(item.name, item.launcher_ids)
-    if item.source is Source.FLATPAK and item.flatpak:
-        return flatpak_footprint(item.flatpak.ref.split("/")[1], home or Path("/"))
-    if not sim.files:
-        return Footprint()
-    return file_footprint(sim.files[0].path, (f.path.stem for f in sim.cleanup_files))
-
-
 def plan_batch_removal(
     backends: SourceBackend | Mapping[Source, SourceBackend],
     items: Sequence[InstalledItem],
@@ -55,15 +40,13 @@ def plan_batch_removal(
     inventory: Iterable[InstalledItem] = (),
     home: Path | None = None,
     system_root: Path | None = None,
-    apt_cleanup_steps_fn,
-    snap_cleanup_steps_fn,
-    flatpak_cleanup_steps_fn,
-    file_cleanup_steps_fn,
-    left_behind_step_fn,
-    metapackage_warning_fn,
-    snap_data_warning_fn,
 ) -> Preview:
     """Plan removing one or more Installed Items across any Sources as a single Operation."""
+    from karmel.core.planning import (
+        _file_cleanup_steps, _metapackage_warning, _snap_data_warning, apt_cleanup_steps, flatpak_cleanup_steps,
+        left_behind_step,
+    )
+
     selected = tuple(items)
     if not selected:
         raise ValueError("At least one item is required for Removal planning.")
@@ -92,20 +75,18 @@ def plan_batch_removal(
         sim = apt_backend.simulate_many(apt_items, mode, keep, progress, cancelled)
         meta = [i for i in apt_items if i.name in DESKTOP_METAPACKAGES]
         if meta:
-            extra_keep = keep | {i.name for i in sim.orphaned_dependencies}
-            for m in meta:
-                extra_keep |= apt_backend.installed_dependencies(m)
-            extra_keep -= apt_names
+            meta_deps = set().union(*(apt_backend.installed_dependencies(m) for m in meta))
+            extra_keep = (keep | meta_deps) - apt_names
             sim = apt_backend.simulate_many(apt_items, mode, extra_keep, progress, cancelled)
             apps = sum(is_application(replace(i, explicitly_installed=False))
-                       for i in sim.kept_dependencies)
+                       for i in sim.kept_dependencies if i.name in meta_deps)
             for m in meta:
-                warnings.append(metapackage_warning_fn(m.name, apps))
+                warnings.append(_metapackage_warning(m.name, apps))
         orphans = sim.orphaned_dependencies
         kept = sim.kept_dependencies
         dependents = sim.dependent_items
         space_freed += sim.space_freed
-        cleanup_steps.extend(apt_cleanup_steps_fn(sim, machine))
+        cleanup_steps.extend(apt_cleanup_steps(sim, machine))
         if system_root:
             footprints.extend(
                 apt_footprint(system_root, i.name, i.launcher_ids)
@@ -121,7 +102,7 @@ def plan_batch_removal(
             remaining_users = tuple(u for u in sim.used_by if u not in selected_snaps)
             if remaining_users:
                 used_by_items.append((s.name, remaining_users))
-            warnings.append(snap_data_warning_fn(s.name, mode))
+            warnings.append(_snap_data_warning(s.name, mode))
             if system_root:
                 footprints.append(snap_footprint(s.name, s.launcher_ids))
         old_revs = snap_backend.old_revisions(besides=selected_snaps)
@@ -155,7 +136,7 @@ def plan_batch_removal(
                     seen_unused.add(u_key)
                     unused_all.append(u)
         if unused_all:
-            cleanup_steps.extend(flatpak_cleanup_steps_fn(Simulation(unused_refs=tuple(unused_all)), machine))
+            cleanup_steps.extend(flatpak_cleanup_steps(Simulation(unused_refs=tuple(unused_all)), machine))
 
     if file_items:
         for f_item in file_items:
@@ -163,20 +144,21 @@ def plan_batch_removal(
             sim = f_backend.simulate(f_item, mode, progress=progress, cancelled=cancelled)
             if sim.cannot_remove:
                 cannot_remove_items.append((f_item.name, sim.cannot_remove))
-            space_freed += sim.space_freed
+            space_freed += sum(f.size for f in sim.files if not f.to_trash)
             files.extend(sim.files)
             for cf in sim.cleanup_files:
                 cleanup_files_seen.setdefault(cf.path, cf)
             refresh_caches = refresh_caches or sim.refresh_caches
             if system_root and sim.files:
                 footprints.append(file_footprint(sim.files[0].path, (f.path.stem for f in sim.cleanup_files)))
+        space_freed += sum(cf.size for cf in cleanup_files_seen.values() if not cf.to_trash)
         if cleanup_files_seen:
-            cleanup_steps.extend(file_cleanup_steps_fn(
+            cleanup_steps.extend(_file_cleanup_steps(
                 Simulation(cleanup_files=tuple(cleanup_files_seen.values()))))
 
     if system_root:
         combined_fp = reduce(or_, footprints, Footprint())
-        cleanup_steps.extend(left_behind_step_fn(system_root, home, combined_fp))
+        cleanup_steps.extend(left_behind_step(system_root, home, combined_fp))
 
     leftovers = find_leftover_user_data_many(selected, inventory, home, mode) if home else ()
     if snap_items and home:

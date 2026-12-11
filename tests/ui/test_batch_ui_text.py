@@ -72,3 +72,22 @@ def test_history_entry_items_show_per_item_reinstall_eligibility():
     assert sub_items[0].reinstallable is True and sub_items[0].label == "vlc" and sub_items[0].source_label == "APT"
     assert sub_items[1].reinstallable is True and sub_items[1].label == "org.example.App"
     assert sub_items[2].reinstallable is False and "can't be reinstalled" in sub_items[2].blocked_reason
+
+
+def test_history_entry_items_are_hidden_when_multi_removal_did_not_finish():
+    entry = HistoryEntry(
+        id="b" * 32,
+        kind="remove",
+        time=datetime(2026, 12, 11, tzinfo=timezone.utc),
+        user=HistoryUser(1000, "basem"),
+        items=("vlc", "spotify"),
+        orphaned_dependencies=(),
+        steps=(),
+        status="stopped",
+        source="multi",
+        item_details=(
+            {"item": "vlc", "source": "apt", "details": {"version": "1.0", "build": "1.0"}},
+            {"item": "spotify", "source": "snap", "details": {"version": "1.0", "build": "1.0"}},
+        ),
+    )
+    assert describe_entry_items(entry) == ()
