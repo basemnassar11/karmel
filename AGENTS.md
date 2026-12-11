@@ -14,9 +14,17 @@ Single-context: root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain.md`
 
 ### Releases
 
-Every change to the application (`karmel/`, `data/`, `debian/`, `pyproject.toml`) must bump the version (`scripts/bump_version.py`), create and push a new git tag `v<version>`, and publish a GitHub Release with the `.deb` attached. See `docs/agents/packaging.md`.
+Every application change (`karmel/`, `data/`, `debian/`, `pyproject.toml`) bumps, tags and publishes the `.deb`; the exact steps and `scripts/release.sh` are in `docs/agents/packaging.md`.
 
-## Project layout and tests
+### Removal pipeline
+
+The batch Removal Facts, the window/helper projections, identity/fingerprint and the batch tests: see `docs/agents/removal.md`.
+
+### Testing
+
+The seams, fixtures and VM scenarios: see `docs/agents/testing.md`.
+
+## Project layout
 
 Karmel is a Python 3 package, `karmel/`, in three layers plus a privileged helper. Python-apt, PyGObject, GTK4 and libadwaita come from Ubuntu packages (no virtualenv, no pip installs).
 
@@ -32,11 +40,7 @@ Karmel is a Python 3 package, `karmel/`, in three layers plus a privileged helpe
 - **Reinstall** (action `reinstall`, own polkit action): `core/reinstall.py` (`Offer` = what a Source offers now; `plan_reinstall(entry, backend)` gives the `ReinstallPreview` with its refusal, version-difference and "in your Trash, not restored automatically" notes and fingerprint; `blocked_reason` says why AppImages, Manual Installs and old records without a source can never be reinstalled). Each removal records its Source (`source`) and the facts a Reinstall needs (`details`: version, build, snap channel and confinement, Flatpak remote and installation) on its History records, read from the helper's own fresh read of the item. `SourceBackend.offer(item, details)` is read-only: APT (`AptBackend.offer`: candidate version, the packages apt would install along), Snap (`SnapBackend.offer`: snapd's find for the tracked channel, and the newest snapshot set snapd still holds), Flatpak (`FlatpakBackend.offer`: the remote's commit; `install` is one transaction whose `ready` check allows only the ref and runtimes). The plan names the History record (`history`) and, for a snap, whether to `restore_snapshot`; the helper takes everything else from that record (validated) and the Source, refuses an item that is installed or no longer offered, and compares the fingerprint (`helper/reinstall.py` + `apt_install.py`, `reinstall_snap.py` through `SnapdClient.install`/`restore`, `reinstall_flatpak.py` with the per-user child as for Removal). APT dependencies are marked automatic and the item manual afterwards (step `mark_automatic`); a failed snapshot restore leaves the Reinstall done (step `restore_snapshot`). Test-mode behaviour `KARMEL_HELPER_TEST_DPKG=download-fails`. Window: `ui/reinstall_dialog.py` + `reinstall_text.py`, opened from a History row. VM scenarios: `reinstall_apt.sh`, `reinstall_snap.sh`, `reinstall_flatpak.sh`.
 - `karmel/i18n.py`: `from karmel.i18n import _`; wrap every UI string. Use start/end alignment and margins, never left/right (RTL).
 
-Run the app with `python3 -m karmel`. Run the tests with `python3 -m pytest` (config in `pyproject.toml`).
-
-Tests mirror the layers under `tests/` and drive public seams, not internals. The APT tests use the real python-apt backend on a fixture APT root: `tests/support/apt_root.py` builds a fake dpkg status, `Packages` lists, `extended_states`, the installer's initial status and `.list`/`.desktop` files in a temp dir, and the `apt_root` fixture (`tests/conftest.py`) hands one out. Describe a machine with `apt_root.add_installed(...)` and `add_available(...)` (give `add_installed(..., repos=(Repo(...),))` to say which repositories offer a deb), then `AptBackend(apt_root.build())`. Snap tests run the real `SnapBackend` against `tests/support/fake_snapd.py`, a fake snapd serving the read API on a temp Unix socket (`snapd` fixture; `add_old_revision` adds a disabled revision, `connect(..., slot_snap=)` a content link; it also accepts the remove POSTs and records them in `posts`/`snapshots`, with `fail`, `busy`, `ignores_removal` to inject failures; `tests/support/snap_helper.py` runs the helper against it). The Flatpak tests drive the real backend with fakes shaped like libflatpak objects (`tests/support/fake_flatpak.py`), since the library may not be installed. AppImage and Manual Install tests read a fixture filesystem tree built by `tests/support/fs_tree.py` (the `fs` fixture): `fs.appimage(...)`, `fs.directory(...)`, `fs.launcher(...)`, `fs.dpkg_owns(...)`. Runtime Ubuntu packages are listed in `pyproject.toml` under `[tool.karmel]`. The window smoke test runs `python3 -m karmel --smoke-test` under `xvfb-run`, so it never opens a window on the desktop and is skipped without xvfb. The helper tests (`tests/helper/`) run `python -m karmel.helper` as an unprivileged subprocess in test mode through `tests/support/helper_run.py` (`run_helper`, `preview_plan`); the launcher tests (`tests/test_launcher.py`) use a fake pkexec script (`exit 126`, `exit 127`, or one that execs its arguments). Tests never need root and never touch the real system.
-
-Real removals run only in disposable LXD VMs: `scripts/vm-test.sh` (see README.md) creates a 24.04 or 26.04 VM, runs `tests/vm/provision.sh` in it, runs each scenario in `tests/vm/scenarios/` (bash, sourcing `tests/vm/lib.sh`; adding a file adds a scenario, and `tests/vm/test_scenarios.py` picks it up), and destroys the VM. It fails with install instructions when `lxc` is missing, and `--dry-run` prints the lxc commands. `tests/vm/test_harness.py` checks the harness without a VM. Never run the scenarios' commands on the dev machine.
+Run the app with `python3 -m karmel`. Run the tests with `python3 -m pytest` (config in `pyproject.toml`); the seams, fixtures and VM scenarios are in `docs/agents/testing.md`.
 
 Keep every file under about 20 KB (the pre-commit hook rejects larger ones); split at natural seams.
 - The .deb, `debian/`, version bumps, GitHub Releases and the generated Trust Rating page: see `docs/agents/packaging.md`.

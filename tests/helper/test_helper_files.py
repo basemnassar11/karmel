@@ -6,7 +6,6 @@ they were run. Nothing here touches the real home folder, Trash or system.
 """
 
 import os
-import stat
 
 import pytest
 

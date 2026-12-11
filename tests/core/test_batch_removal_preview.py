@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import pytest
-
+from karmel.backends.appimage import AppImageBackend
 from karmel.backends.apt import AptBackend
+from karmel.backends.flatpak import FlatpakBackend
+from karmel.backends.manual import ManualInstallBackend
+from karmel.backends.snap import SnapBackend
 from karmel.core.fingerprint import fingerprint
-from karmel.core.model import RemovalMode, Source
+from karmel.core.model import CleanupKind, RemovalMode, Source
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
 from karmel.core.removal import AptRead, RemovalRequest, SourceReads, derive_removal
+from tests.support.fake_flatpak import FakeInstallation, FakeRef, FakeRemote, RUNTIME_METADATA
 
 
 def names(items):
@@ -69,14 +72,6 @@ def test_apt_batch_unticks_orphan_and_changes_fingerprint(apt_root):
     assert p2.mark_explicit == ("lib-a",)
     assert p2.space_freed == (100 + 200 + 30) * 1024
     assert fingerprint(p1.selected_items, p1.mode, p1) != fingerprint(p2.selected_items, p2.mode, p2)
-
-
-from karmel.backends.appimage import AppImageBackend
-from karmel.backends.flatpak import FlatpakBackend
-from karmel.backends.manual import ManualInstallBackend
-from karmel.backends.snap import SnapBackend
-from karmel.core.model import CleanupKind
-from tests.support.fake_flatpak import FakeInstallation, FakeRef, FakeRemote, RUNTIME_METADATA
 
 
 def _fp_app(name, runtime="org.freedesktop.Platform", size=1000):
@@ -205,15 +200,11 @@ def test_co_selected_flatpak_app_and_runtime_succeed_and_shared_runtime_becomes_
 def test_shared_leftover_user_data_offered_only_when_all_claimants_are_selected(apt_root, fs):
     apt_root.add_installed("sameapp", installed_size_kb=50)
     root = apt_root.build()
-    fp_inst = FakeInstallation([_fp_app("org.example.Same", size=500)], {"flathub": FakeRemote()})
-    # Flatpak item's name comes from desktop/id; match both on "org.example.Same" or "sameapp"
-    apt_root_2 = apt_root
     fs.file("~/.config/sameapp/state", b"data")
 
     apt_b = AptBackend(root)
-    snap_b_item = None
     # Use APT "sameapp" + AppImage "sameapp" claiming the exact same name
-    ai_file = fs.appimage("~/Applications/sameapp.AppImage")
+    fs.appimage("~/Applications/sameapp.AppImage")
     ai_b = AppImageBackend(fs.home, root=root)
     backends = {Source.APT: apt_b, Source.APPIMAGE: ai_b}
     apt_item = next(i for i in apt_b.list_items() if i.name == "sameapp")

@@ -3,7 +3,7 @@ import pytest
 from karmel.backends.apt import AptBackend
 from karmel.backends.base import ScanCancelled, SourceBackend
 from karmel.core.inventory import scan
-from karmel.core.model import InstalledItem, Source
+from karmel.core.model import Source
 from tests.support.apt_root import desktop_entry
 
 

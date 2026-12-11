@@ -295,7 +295,7 @@ def test_entries_in_the_home_folder_are_handled_in_the_user_child_and_caches_ref
     assert mimeapps.read_text() == "[Added Associations]\n"
     assert sorted(step(result)["cleaned"]) == sorted([
         str(gone_autostart), str(sibling), str(user_link), f"{mimeapps} (video/mp4: gone.desktop)"])
-    assert commands(root) == [f"systemctl --user daemon-reload",
+    assert commands(root) == ["systemctl --user daemon-reload",
                               f"update-desktop-database {home}/.local/share/applications"]
 
 

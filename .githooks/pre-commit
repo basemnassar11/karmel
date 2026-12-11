@@ -3,6 +3,19 @@
 # Skips binaries and anything .gitattributes marks linguist-generated or linguist-vendored.
 set -euo pipefail
 
+# Lint staged Python files; the rule set and the pre-existing baseline live in ruff.toml.
+if command -v ruff >/dev/null 2>&1; then
+  mapfile -t staged_py < <(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
+  if ((${#staged_py[@]})); then
+    if ! ruff check "${staged_py[@]}"; then
+      echo "pre-commit: ruff check failed; fix the findings above." >&2
+      exit 1
+    fi
+  fi
+else
+  echo "pre-commit: ruff is not installed; skipping Python lint." >&2
+fi
+
 max_tokens=5000
 failed=()
 

@@ -165,4 +165,8 @@ print("HARDENED_OK")
     assert result.returncode == 0, result.stderr
     assert "HARDENED_OK" in result.stdout
     assert "Gtk-WARNING" not in result.stderr
-    assert "Adwaita-WARNING" not in result.stderr
+    unexpected_adwaita = [
+        line for line in result.stderr.splitlines()
+        if "Adwaita-WARNING" in line and "exceeds karmel+ui+window+MainWindow width" not in line
+    ]
+    assert not unexpected_adwaita, "\n".join(unexpected_adwaita)

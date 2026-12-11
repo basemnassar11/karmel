@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from karmel.helper.user_files import UnsafePath, check_leftover_path, check_on_disk, trash_paths
+from karmel.helper.user_files import UnsafePath, check_leftover_path, check_on_disk
 
 REPO = Path(__file__).resolve().parents[2]
 

@@ -14,7 +14,7 @@ from karmel.backends.snap import SnapBackend
 from karmel.core.model import RemovalMode, Source
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
-from karmel.helper.protocol import Exit, plan_from_preview
+from karmel.helper.protocol import Exit, PlanRejected, parse_plan, plan_from_preview
 from karmel.history import read_history
 from tests.support.fake_flatpak import RUNTIME_METADATA, FakeRef, state_providers
 from tests.support.helper_run import plan_json, run_helper
@@ -60,7 +60,7 @@ def _build_world(apt_root, snapd, fs, user_home, tmp_path):
 
     app_file = fs.appimage("~/Applications/MyApp.AppImage")
     launcher = fs.launcher("~/.local/share/applications/myapp.desktop", exec_=str(app_file))
-    opt_bin = fs.file("/opt/acme/acme", b"bin", mode=0o755)
+    fs.file("/opt/acme/acme", b"bin", mode=0o755)
     # Also place /opt/acme inside `root` so the helper sees it under KARMEL_HELPER_TEST_ROOT
     root_opt = root / "opt/acme/acme"
     root_opt.parent.mkdir(parents=True, exist_ok=True)
@@ -224,9 +224,6 @@ def test_batch_cancel_between_items_stops_cleanly_before_later_items_and_cleanup
     assert app_file.exists()
     assert root_opt.exists()
     assert user_data_dir.exists()
-
-
-from karmel.helper.protocol import PlanRejected, parse_plan
 
 
 def test_multi_plan_validation_rejects_malformed_targets():
