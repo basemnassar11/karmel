@@ -6,9 +6,12 @@
 
 `docs/trust-rating.md` is generated from `RULES`: run `python3 scripts/trust_doc.py` after changing `karmel/core/trust.py` (a test fails otherwise).
 
-## Versioning and GitHub Releases
+## Versioning, Git Tags, and GitHub Releases
 
-Every change to the application (`karmel/`, `data/`, `debian/`, `pyproject.toml`) must bump the application version and publish a matching GitHub Release with `karmel_<version>_all.deb` and `SHA256SUMS` attached:
+Every change to the application (`karmel/`, `data/`, `debian/`, `pyproject.toml`) must bump the application version, create and push a new git tag (`v<version>`), and publish a matching GitHub Release with `karmel_<version>_all.deb` and `SHA256SUMS` attached:
 
-- `.github/workflows/release.yml` runs on every push to `main` touching those paths (and on `workflow_dispatch`). If `v<current_version>` already exists as a tag, it runs `python3 scripts/bump_version.py patch -m "<commit subject>"`, commits `Release v<version> [skip ci]` back to `main`, runs `tests/test_packaging.py` and `tests/test_release.py`, builds the `.deb`, tags `v<version>`, and publishes the GitHub Release via `gh release create`.
-- To bump the version manually (e.g. for a minor or major release), run `python3 scripts/bump_version.py [patch|minor|major|X.Y.Z] -m "Summary of changes"`; it keeps `pyproject.toml` and `debian/changelog` in sync, and the workflow releases that version without bumping it again.
+1. Bump the version with `python3 scripts/bump_version.py [patch|minor|major|X.Y.Z] -m "Summary of changes"` (keeps `pyproject.toml` and `debian/changelog` in sync).
+2. Commit the release changes and create a new annotated git tag on that commit: `git tag -a v<version> -m "Karmel <version>"`.
+3. When pushing, always push the new git tag along with the branch: `git push origin main --follow-tags` (or `git push origin main v<version>`).
+4. `.github/workflows/release.yml` runs on pushes to `main` touching those paths (and on `workflow_dispatch`). When `v<current_version>` already points to `HEAD`, it keeps that tag and version as-is, runs `tests/test_packaging.py` and `tests/test_release.py`, builds the `.deb`, and publishes the GitHub Release via `gh release create`. If `v<current_version>` points to an older commit, it falls back to bumping `patch`, committing `Release v<version> [skip ci]`, and tagging `v<version>`.
+5. If GitHub Actions is unavailable, build locally (`dpkg-buildpackage -us -uc -b` and `sha256sum karmel_<version>_all.deb > SHA256SUMS` in the parent directory) and publish with `gh release create v<version> ../karmel_<version>_all.deb ../SHA256SUMS --title "Karmel <version>" --generate-notes`.

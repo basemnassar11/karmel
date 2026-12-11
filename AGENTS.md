@@ -14,7 +14,7 @@ Single-context: root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain.md`
 
 ### Releases
 
-Every change to the application (`karmel/`, `data/`, `debian/`, `pyproject.toml`) must bump the version (`scripts/bump_version.py`) and publish a GitHub Release with the built `.deb` attached (`.github/workflows/release.yml`). See `docs/agents/packaging.md`.
+Every change to the application (`karmel/`, `data/`, `debian/`, `pyproject.toml`) must bump the version (`scripts/bump_version.py`), create and push a new git tag `v<version>`, and publish a GitHub Release with the `.deb` attached. See `docs/agents/packaging.md`.
 
 ## Project layout and tests
 

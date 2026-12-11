@@ -50,15 +50,21 @@ jobs:
         run: |
           set -euo pipefail
           CURRENT=$(python3 -c 'import re; print(re.search(r"^version\s*=\s*\"([^\"]+)\"", open("pyproject.toml").read(), re.M)[1])')
+          HEAD_SHA=$(git rev-parse HEAD)
+          TAG_COMMIT=$(git rev-parse -q --verify "refs/tags/v${CURRENT}^{commit}" || true)
           TAG_EXISTS=0
-          if git rev-parse -q --verify "refs/tags/v${CURRENT}" >/dev/null; then
+          TAG_ON_HEAD=0
+          if [ -n "$TAG_COMMIT" ]; then
             TAG_EXISTS=1
+            if [ "$TAG_COMMIT" = "$HEAD_SHA" ]; then
+              TAG_ON_HEAD=1
+            fi
           fi
 
           BUMP=""
           if [ "$REQUESTED_BUMP" != "auto" ]; then
             BUMP="$REQUESTED_BUMP"
-          elif [ "$TAG_EXISTS" -eq 1 ]; then
+          elif [ "$TAG_EXISTS" -eq 1 ] && [ "$TAG_ON_HEAD" -eq 0 ]; then
             BUMP="patch"
           fi
 
@@ -66,6 +72,7 @@ jobs:
             MSG=$(git log -1 --pretty=%s)
             VERSION=$(python3 scripts/bump_version.py "$BUMP" -m "$MSG")
             BUMPED=true
+            TAGGED=false
           else
             DEB_VERSION=$(dpkg-parsechangelog -S Version)
             if [ "$DEB_VERSION" != "$CURRENT" ]; then
@@ -74,11 +81,17 @@ jobs:
             fi
             VERSION="$CURRENT"
             BUMPED=false
+            if [ "$TAG_ON_HEAD" -eq 1 ]; then
+              TAGGED=true
+            else
+              TAGGED=false
+            fi
           fi
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
           echo "bumped=${BUMPED}" >> "$GITHUB_OUTPUT"
+          echo "tagged=${TAGGED}" >> "$GITHUB_OUTPUT"
 
       - name: Run packaging and release tests
         run: python3 -m pytest tests/test_packaging.py tests/test_release.py
@@ -101,6 +114,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ steps.version.outputs.tag }}
           BUMPED: ${{ steps.version.outputs.bumped }}
+          TAGGED: ${{ steps.version.outputs.tagged }}
         run: |
           set -euo pipefail
           if [ "$BUMPED" = "true" ]; then
@@ -110,10 +124,14 @@ jobs:
             git commit -m "Release v${VERSION} [skip ci]"
             git push origin HEAD:main
           fi
-          git tag -a "$TAG" -m "Karmel ${VERSION}"
-          git push origin "$TAG"
-          gh release create "$TAG" \
-            "../karmel_${VERSION}_all.deb" \
-            "../SHA256SUMS" \
-            --title "Karmel ${VERSION}" \
-            --generate-notes
+          if [ "$TAGGED" != "true" ]; then
+            git tag -a "$TAG" -m "Karmel ${VERSION}"
+            git push origin "$TAG"
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              "../karmel_${VERSION}_all.deb" \
+              "../SHA256SUMS" \
+              --title "Karmel ${VERSION}" \
+              --generate-notes
+          fi
