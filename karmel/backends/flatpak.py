@@ -78,11 +78,13 @@ class FlatpakBackend(SourceBackend):
         work = [(inst, ref) for inst in self._installations()
                 for ref in inst.list_installed_refs()]
         catalogs = self._catalogs()
-        used = {id(inst): _used_by_apps(inst) for inst in self._installations()}
+        used: dict[int, set[str]] = {}  # per installation object, read once
         items = []
         for done, (inst, ref) in enumerate(work):
             if cancelled and cancelled():
                 raise ScanCancelled
+            if id(inst) not in used:
+                used[id(inst)] = _used_by_apps(inst)
             items.append(self._item(inst, ref, catalogs, used[id(inst)]))
             if progress:
                 progress(done + 1, len(work))
