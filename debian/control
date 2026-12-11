@@ -1,0 +1,20 @@
+Source: karmel
+Section: admin
+Priority: optional
+Maintainer: Basem Nassar <basemnassar11@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/basemnassar11/ubuntu-pm-karmel
+
+Package: karmel
+Architecture: all
+Depends: ${misc:Depends}, python3 (>= 3.12), python3-apt, python3-gi, gir1.2-gtk-4.0,
+ gir1.2-adw-1, gir1.2-flatpak-1.0, pkexec | policykit-1, polkitd | policykit-1,
+ desktop-file-utils
+Recommends: snapd
+Description: Ubuntu software inventory and safe removal manager
+ Lists everything installed on the machine (APT, Snap, Flatpak, AppImage and
+ manual installs), rates how trustworthy each item is, and removes items safely
+ together with what they leave behind. Removals run through a one-shot helper
+ that polkit asks an administrator to approve each time.

@@ -1,0 +1,10 @@
+#!/usr/bin/python3 -I
+# Karmel's privileged helper, started by pkexec (ADR 0001). -I: ignore PYTHON* variables and
+# the user's site, so nothing but root-owned code is imported.
+import sys
+
+sys.path.insert(0, "/usr/lib/karmel")  # where the .deb and scripts/dev-install-helper.sh both put the package
+
+from karmel.helper.main import main
+
+raise SystemExit(main(sys.argv))

@@ -1,0 +1,24 @@
+[project]
+name = "karmel"
+version = "0.1.0"
+description = "Ubuntu software inventory and safe removal manager"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.12"
+# python-apt, PyGObject, GTK4 and libadwaita come from Ubuntu packages, not PyPI.
+dependencies = []
+
+[tool.karmel]
+# Ubuntu packages Karmel needs at runtime (the future .deb Depends:).
+ubuntu-packages = [
+  "python3-apt",
+  "python3-gi",
+  "gir1.2-gtk-4.0",
+  "gir1.2-adw-1",
+  "gir1.2-flatpak-1.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+filterwarnings = ["ignore:'asyncio.get_event_loop_policy' is deprecated:DeprecationWarning"]

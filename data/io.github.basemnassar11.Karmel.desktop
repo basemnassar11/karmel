@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Karmel
+Comment=See everything installed on this computer and remove it safely
+Exec=karmel
+Icon=io.github.basemnassar11.Karmel
+Terminal=false
+Categories=System;PackageManager;GTK;
+Keywords=uninstall;remove;software;packages;apt;snap;flatpak;
+StartupNotify=true
