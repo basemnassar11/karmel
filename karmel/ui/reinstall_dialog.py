@@ -22,7 +22,7 @@ from karmel.launcher import Launcher, Outcome
 from karmel.ui.background import BackgroundCall
 from karmel.ui.dialog_pages import (
     build_confirm_bar, build_operating_page, build_outcome_page, build_working_page,
-    outcome_icon_name, set_confirm_state,
+    clamp_fraction, escape_markup, outcome_icon_name, plain_action_row, set_confirm_state,
 )
 from karmel.ui.operation_text import cancel_state
 from karmel.ui.operation_worker import OperationWorker
@@ -45,6 +45,8 @@ class ReinstallDialog(Adw.Dialog):
         self._operation: OperationWorker | None = None
         self._shown: list[Gtk.Widget] = []
         self._outcome_next = "close"
+        self._closed = False
+        self._plan_gen = 0
 
         self._stack = Gtk.Stack()
         working_page, _bar = build_working_page(_("Checking what its Source offers now…"))
@@ -69,6 +71,7 @@ class ReinstallDialog(Adw.Dialog):
         view.set_content(self._stack)
         view.add_bottom_bar(self._confirm_bar)
         self.set_child(view)
+        self.connect("closed", lambda _d: setattr(self, "_closed", True))
         self._replan()
 
     # -- pages ------------------------------------------------------------
@@ -87,9 +90,14 @@ class ReinstallDialog(Adw.Dialog):
         self._confirm.set_sensitive(False)
         self._confirm_bar.set_visible(False)
         self._stack.set_visible_child_name("working")
+        self._plan_gen += 1
+        gen = self._plan_gen
         backend = _BACKENDS[self._entry.source]() if self._entry.source in _BACKENDS else None
-        BackgroundCall(lambda: plan_reinstall(self._entry, backend),
-                       on_done=self._show, on_failed=self._fail).start()
+        BackgroundCall(
+            lambda: plan_reinstall(self._entry, backend),
+            on_done=lambda p: (not self._closed and gen == self._plan_gen) and self._show(p),
+            on_failed=lambda e: (not self._closed and gen == self._plan_gen) and self._fail(e),
+        ).start()
 
     def _show(self, preview: ReinstallPreview) -> None:
         self._preview = preview
@@ -97,9 +105,9 @@ class ReinstallDialog(Adw.Dialog):
             self._groups.remove(group)
         self._shown = []
         for heading, lines in reinstall_sections(preview):
-            group = Adw.PreferencesGroup(title=heading)
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(heading))
             for line in lines:
-                group.add(Adw.ActionRow(title=GLib.markup_escape_text(line), title_lines=0))
+                group.add(plain_action_row(line, title_lines=0))
             self._groups.add(group)
             self._shown.append(group)
         self._groups.add(self._snapshot_group)  # last
@@ -112,7 +120,7 @@ class ReinstallDialog(Adw.Dialog):
         self._stack.set_visible_child_name("result")
 
     def _fail(self, error: Exception) -> None:
-        self._show_outcome(_("Could not work out the result"), str(error), "close",
+        self._show_outcome(_("Could not work out the result"), str(error), "retry_plan",
                            icon="dialog-error-symbolic")
 
     # -- running the Operation ---------------------------------------------------
@@ -124,8 +132,9 @@ class ReinstallDialog(Adw.Dialog):
     def _start_operation(self) -> None:
         """Confirm: send exactly the Preview on screen. pkexec shows the password dialog."""
         preview = self._preview
-        if preview is None or preview.refused:
+        if preview is None or self._operation is not None or preview.refused:
             return
+        self._confirm.set_sensitive(False)
         plan = plan_from_reinstall(preview, restore_snapshot=self._snapshot.get_active())
         self.set_can_close(False)  # closing now could hide a half-finished installation
         self._confirm_bar.set_visible(False)
@@ -147,7 +156,7 @@ class ReinstallDialog(Adw.Dialog):
             self._op.reason.set_label(reason)
             self._op.reason.set_visible(bool(reason))
         elif event["event"] == "progress" and event.get("total"):
-            self._op.progress.set_fraction(event["done"] / event["total"])
+            self._op.progress.set_fraction(clamp_fraction(event["done"], event["total"]))
 
     def _on_operation_done(self, outcome: Outcome) -> None:
         self._operation = None
@@ -166,16 +175,17 @@ class ReinstallDialog(Adw.Dialog):
         self._confirm_bar.set_visible(False)
         self._outcome.set_icon_name(icon)
         self._outcome.set_title(title)
-        self._outcome.set_description(description)
+        self._outcome.set_description(escape_markup(description))
         self._outcome_next = nxt
         self._outcome_button.set_label(
-            {"replan": _("Show the fresh preview"), "retry": _("Try again"), "close": _("Close")}[nxt])
+            {"replan": _("Show the fresh preview"), "retry_plan": _("Try again"),
+             "retry": _("Try again"), "close": _("Close")}[nxt])
         self._stack.set_visible_child_name("outcome")
 
     def _on_outcome_button(self) -> None:
         if self._outcome_next == "retry":
             self._start_operation()  # the same Preview, asked and approved again
-        elif self._outcome_next == "replan":
+        elif self._outcome_next in ("replan", "retry_plan"):
             self._replan()
         else:
             self.close()

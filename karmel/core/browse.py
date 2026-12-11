@@ -38,13 +38,24 @@ def ratings_available(items: Iterable[InstalledItem]) -> bool:
     return any(i.trust_rating is not None for i in items)
 
 
+_SEARCH_EQUIV = str.maketrans({
+    "\u06cc": "\u064a",  # Persian Farsi Yeh -> Arabic Yeh
+    "\u06a9": "\u0643",  # Persian Keheh -> Arabic Kaf
+})
+
+
+def _search_fold(text: str) -> str:
+    """Fold case and Arabic/Persian Yeh/Kaf variants for search without stripping ZWNJ."""
+    return text.casefold().translate(_SEARCH_EQUIV)
+
+
 def browse(items: Iterable[InstalledItem], view: View) -> list[InstalledItem]:
-    words = view.text.casefold().split()
+    words = _search_fold(view.text).split()
     kept = [
         i for i in items
         if (view.source is None or i.source is view.source)
         and (view.trust is None or i.trust_rating is view.trust)
-        and all(w in f"{i.name} {i.description}".casefold() for w in words)
+        and all(w in _search_fold(f"{i.name} {i.description}") for w in words)
     ]
     keys = {
         SortKey.NAME: lambda i: i.name.casefold(),

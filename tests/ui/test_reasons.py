@@ -17,6 +17,7 @@ def test_a_known_code_is_said_from_its_translatable_template_with_its_parameters
 def test_an_unknown_code_or_missing_parameter_falls_back_to_the_helpers_english():
     assert reason_text("from-a-newer-helper", {}, "english") == "english"
     assert reason_text("protected", {}, "english") == "english"
+    assert reason_text("protected", None, "english") == "english"  # type: ignore[arg-type]
     assert reason_text("", {}, "english") == "english"
 
 

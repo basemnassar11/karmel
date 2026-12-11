@@ -10,6 +10,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from karmel.i18n import _
 from karmel.preferences import Preferences
+from karmel.ui.dialog_pages import plain_action_row, set_accessible_label
 
 
 class PreferencesDialog(Adw.Dialog):
@@ -21,13 +22,13 @@ class PreferencesDialog(Adw.Dialog):
         self._empty_row: Adw.ActionRow | None = None
 
         self._group = Adw.PreferencesGroup(
-            title=_("AppImage folders"),
-            description=_(
+            title=GLib.markup_escape_text(_("AppImage folders")),
+            description=GLib.markup_escape_text(_(
                 "Karmel always looks in your home folder's usual places. "
                 "Add other folders to scan too."
-            ),
+            )),
         )
-        add = Gtk.Button(valign=Gtk.Align.CENTER)
+        add = Gtk.Button(valign=Gtk.Align.CENTER, margin_start=12)
         add_box = Gtk.Box(spacing=6)
         add_box.append(Gtk.Image(icon_name="list-add-symbolic"))
         add_box.append(Gtk.Label(label=_("Add folder…")))
@@ -42,18 +43,38 @@ class PreferencesDialog(Adw.Dialog):
         header = Adw.HeaderBar()
         header.set_title_widget(Adw.WindowTitle(title=_("Preferences")))
 
+        self._error_banner = Adw.Banner()
         view = Adw.ToolbarView()
         view.add_top_bar(header)
+        view.add_top_bar(self._error_banner)
         view.set_content(page)
         self.set_child(view)
 
     def add_folder(self, folder: Path) -> None:
-        self._prefs.add_appimage_folder(folder)
-        self._changed()
+        before = self._prefs.appimage_folders
+        try:
+            self._prefs.add_appimage_folder(folder)
+        except OSError as error:
+            self._show_save_error(error)
+            return
+        self._error_banner.set_revealed(False)
+        if self._prefs.appimage_folders != before:
+            self._changed()
 
     def remove_folder(self, folder: Path) -> None:
-        self._prefs.remove_appimage_folder(folder)
-        self._changed()
+        before = self._prefs.appimage_folders
+        try:
+            self._prefs.remove_appimage_folder(folder)
+        except OSError as error:
+            self._show_save_error(error)
+            return
+        self._error_banner.set_revealed(False)
+        if self._prefs.appimage_folders != before:
+            self._changed()
+
+    def _show_save_error(self, error: OSError) -> None:
+        self._error_banner.set_title(_("Could not save preferences: {error}").format(error=error))
+        self._error_banner.set_revealed(True)
 
     @property
     def shown_folders(self) -> list[str]:
@@ -73,25 +94,30 @@ class PreferencesDialog(Adw.Dialog):
 
         folders = self._prefs.appimage_folders
         if not folders:
-            empty = Adw.ActionRow(title=_("No extra folders added"))
+            empty = plain_action_row(_("No extra folders added"))
             empty.add_css_class("dim-label")
             self._group.add(empty)
             self._empty_row = empty
             return
 
         for folder in folders:
-            row = Adw.ActionRow(title=GLib.markup_escape_text(str(folder)))
+            row = plain_action_row(str(folder), title_lines=0)
+            tip = _("Stop scanning {folder}").format(folder=folder)
             remove = Gtk.Button(
                 icon_name="list-remove-symbolic", valign=Gtk.Align.CENTER,
-                tooltip_text=_("Stop scanning this folder"),
+                tooltip_text=tip,
             )
             remove.add_css_class("flat")
+            set_accessible_label(remove, tip)
             remove.connect("clicked", lambda _b, f=folder: self.remove_folder(f))
             row.add_suffix(remove)
             self._group.add(row)
             self._rows.append(row)
 
     def _choose_folder(self) -> None:
+        root = self.get_root()
+        if root is None:
+            return
         chooser = Gtk.FileDialog(title=_("Add an AppImage folder"))
 
         def chosen(dialog, result) -> None:
@@ -102,4 +128,4 @@ class PreferencesDialog(Adw.Dialog):
             if folder and folder.get_path():
                 self.add_folder(Path(folder.get_path()))
 
-        chooser.select_folder(self.get_root(), None, chosen)
+        chooser.select_folder(root, None, chosen)

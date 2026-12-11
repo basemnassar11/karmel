@@ -17,9 +17,10 @@ from karmel.ui.background import BackgroundCall
 from karmel.ui.checksum_worker import ChecksumWorker
 from karmel.ui.cleanup_dialog import CleanupDialog
 from karmel.ui.details_pane import DetailsPane
-from karmel.ui.details_text import sort_label
+from karmel.ui.dialog_pages import clamp_fraction, escape_markup
 from karmel.ui.history_dialog import HistoryDialog
 from karmel.ui.inventory_row import build_row_factory
+from karmel.ui.inventory_toolbar import build_header, build_toolbar
 from karmel.ui.preferences_dialog import PreferencesDialog
 from karmel.ui.preview_dialog import PreviewDialog
 from karmel.ui.repair_dialog import RepairDialog
@@ -33,6 +34,15 @@ class ItemObject(GObject.Object):
     def __init__(self, item: InstalledItem):
         super().__init__()
         self.item = item
+
+
+def _item_key(item: InstalledItem) -> tuple[Source, str, str, str]:
+    return (
+        item.source,
+        item.name,
+        item.file_facts.path if item.file_facts else "",
+        item.flatpak.ref if item.flatpak else "",
+    )
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -51,6 +61,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._by_source = {b.source: b for b in backends}
         self._worker: ScanWorker | None = None
         self._checker: ChecksumWorker | None = None
+        self._scan_gen = 0
+        self._destroyed = False
         self._show_system_packages = False
         self._checking_checksums = False
 
@@ -67,8 +79,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._details = DetailsPane(on_remove=self._open_preview)
 
+        self._header = build_header(
+            has_preferences=self._preferences is not None,
+            on_cleanup=self._open_cleanup,
+            on_history=self._open_history,
+        )
+        self._header_title = self._header.title
+
         inventory_view = Adw.ToolbarView()
-        inventory_view.add_top_bar(self._build_header())
+        inventory_view.add_top_bar(self._header.bar)
         self._banner = Adw.Banner()
         inventory_view.add_top_bar(self._banner)
         self._repair_banner = Adw.Banner(button_label=_("Run Repair"))  # a broken package system
@@ -84,7 +103,7 @@ class MainWindow(Adw.ApplicationWindow):
             content=content_page,
             min_sidebar_width=440,
             max_sidebar_width=660,
-            sidebar_width_fraction=0.62,
+            sidebar_width_fraction=0.58,
         )
         self._split.connect("notify::show-content", self._on_show_content_changed)
 
@@ -92,9 +111,26 @@ class MainWindow(Adw.ApplicationWindow):
         breakpoint.add_setter(self._split, "collapsed", True)
         self.add_breakpoint(breakpoint)
 
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 540sp"))
+        narrow.add_setter(self._split, "collapsed", True)
+        narrow.add_setter(self._header.cleanup_label, "visible", False)
+        narrow.add_setter(self._header.cleanup_icon, "visible", True)
+        narrow.add_setter(self._header.history_label, "visible", False)
+        narrow.add_setter(self._header.history_icon, "visible", True)
+        narrow.add_setter(self._toolbar.filter_row, "orientation", Gtk.Orientation.VERTICAL)
+        self.add_breakpoint(narrow)
+
+        self.connect("destroy", self._on_destroy)
         self.set_content(self._split)
 
         self._start_scan()
+
+    def _on_destroy(self, _win) -> None:
+        self._destroyed = True
+        if self._worker:
+            self._worker.cancel()
+        if self._checker:
+            self._checker.cancel()
 
     # -- actions & header -------------------------------------------------
 
@@ -106,13 +142,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.add_action(show_sys)
 
         rescan = Gio.SimpleAction.new("rescan", None)
-        rescan.connect("activate", lambda *_a: self._start_scan())
+        rescan.connect("activate", lambda *_a: self._request_scan())
         self.add_action(rescan)
 
         if self._preferences is not None:
             prefs = Gio.SimpleAction.new("preferences", None)
-            prefs.connect("activate", lambda *_a: PreferencesDialog(
-                self._preferences, on_changed=self._start_scan).present(self))
+            prefs.connect("activate", lambda *_a: self._open_preferences())
             self.add_action(prefs)
 
     def _register_shortcuts(self) -> None:
@@ -123,40 +158,21 @@ class MainWindow(Adw.ApplicationWindow):
         ))
         ctrl.add_shortcut(Gtk.Shortcut.new(
             Gtk.ShortcutTrigger.parse_string("F5|<Control>r"),
-            Gtk.CallbackAction.new(lambda *_a: (self._start_scan(), True)[1]),
+            Gtk.CallbackAction.new(lambda *_a: self._request_scan()),
         ))
         self.add_controller(ctrl)
 
+    def _request_scan(self) -> bool:
+        if self.get_visible_dialog() is not None:
+            return False
+        self._start_scan()
+        return True
+
     def _focus_search(self) -> bool:
-        if self._stack.get_visible_child_name() == "list":
+        if self.get_visible_dialog() is None and self._stack.get_visible_child_name() == "list":
             self._search.grab_focus()
             return True
         return False
-
-    def _build_header(self) -> Adw.HeaderBar:
-        self._header_title = Adw.WindowTitle(title=_("Karmel"), subtitle=_("Scanning…"))
-        header = Adw.HeaderBar(title_widget=self._header_title)
-
-        cleanup = Gtk.Button(label=_("Clean up system"))
-        cleanup.connect("clicked", lambda _b: self._open_cleanup())
-        header.pack_start(cleanup)
-
-        history = Gtk.Button(label=_("History"))
-        history.connect("clicked", lambda _b: HistoryDialog(on_reinstalled=self._start_scan).present(self))
-        header.pack_start(history)
-
-        menu = Gio.Menu()
-        menu.append(_("Show system packages"), "win.show-system")
-        menu.append(_("Scan again"), "win.rescan")
-        if self._preferences is not None:
-            menu.append(_("Preferences…"), "win.preferences")
-        menu_btn = Gtk.MenuButton(
-            icon_name="open-menu-symbolic",
-            tooltip_text=_("Main menu"),
-            menu_model=menu,
-        )
-        header.pack_end(menu_btn)
-        return header
 
     def _on_toggle_system(self, action: Gio.SimpleAction, value: GLib.Variant) -> None:
         enabled = value.get_boolean()
@@ -167,7 +183,10 @@ class MainWindow(Adw.ApplicationWindow):
     # -- pages ------------------------------------------------------------
 
     def _build_scanning_page(self) -> Gtk.Widget:
-        self._progress = Gtk.ProgressBar(show_text=True, text=_("Scanning installed software…"))
+        self._progress = Gtk.ProgressBar(
+            show_text=True, text=_("Scanning installed software…"),
+            ellipsize=Pango.EllipsizeMode.END,
+        )
         heading = Gtk.Label(label=_("Scanning Installed Software"))
         heading.add_css_class("title-2")
         sub = Gtk.Label(
@@ -190,54 +209,17 @@ class MainWindow(Adw.ApplicationWindow):
         return clamp
 
     def _build_controls(self) -> Gtk.Widget:
-        """Two-row search, sort, and filter toolbar inside the inventory pane."""
-        self._search = Gtk.SearchEntry(hexpand=True, placeholder_text=_("Search name or description…"))
-        self._search.connect("search-changed", lambda _e: self._refresh())
-
+        self._toolbar = build_toolbar(self._refresh)
+        self._search = self._toolbar.search
         self._sorts = list(SortKey)
-        self._sort = self._dropdown([sort_label(k) for k in self._sorts])
-        self._descending = Gtk.ToggleButton(
-            icon_name="view-sort-descending-symbolic",
-            tooltip_text=_("Reverse the order"),
-        )
-        self._descending.connect("toggled", lambda _b: self._refresh())
-
-        top_row = Gtk.Box(spacing=6)
-        for widget in (self._search, self._sort, self._descending):
-            top_row.append(widget)
-
+        self._sort = self._toolbar.sort
+        self._descending = self._toolbar.descending
         self._sources = [None, *Source]
-        self._source = self._dropdown([_("All sources"), *(s.label for s in Source)])
+        self._source = self._toolbar.source
         self._ratings = [None, *TrustRating]
-        self._trust = self._dropdown([_("Any trust rating"), *(r.label for r in TrustRating)])
-        self._trust.set_sensitive(False)  # until the trust engine has rated something
-        self._trust.set_tooltip_text(_("Trust ratings are not available yet"))
-
-        self._status_label = Gtk.Label(
-            label=_("Verifying checksums…"),
-            hexpand=True, halign=Gtk.Align.END, xalign=1,
-            ellipsize=Pango.EllipsizeMode.END,
-            visible=False,
-        )
-        self._status_label.add_css_class("dim-label")
-        self._status_label.add_css_class("caption")
-
-        filter_row = Gtk.Box(spacing=6)
-        for widget in (self._source, self._trust, self._status_label):
-            filter_row.append(widget)
-
-        bar = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=8,
-            margin_top=10, margin_bottom=10, margin_start=12, margin_end=12,
-        )
-        bar.append(top_row)
-        bar.append(filter_row)
-        return bar
-
-    def _dropdown(self, labels: list[str]) -> Gtk.DropDown:
-        dropdown = Gtk.DropDown(model=Gtk.StringList.new(labels))
-        dropdown.connect("notify::selected", lambda *_a: self._refresh())
-        return dropdown
+        self._trust = self._toolbar.trust
+        self._status_label = self._toolbar.status_label
+        return self._toolbar.root
 
     def _build_list_page(self) -> Gtk.Widget:
         factory = build_row_factory(self._open_preview)
@@ -311,6 +293,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._search.set_text("")
         self._source.set_selected(0)
         self._trust.set_selected(0)
+        if self._search.get_visible():
+            self._search.grab_focus()
 
     def _on_show_content_changed(self, split: Adw.NavigationSplitView, _pspec) -> None:
         if split.get_collapsed() and not split.get_show_content():
@@ -320,14 +304,20 @@ class MainWindow(Adw.ApplicationWindow):
         selected = self._selection.get_selected_item()
         item = selected.item if selected is not None else None
         self._details.show_item(item)
-        if self._split.get_collapsed() and item is not None:
-            self._split.set_show_content(True)
+        if self._split.get_collapsed():
+            if item is not None:
+                self._split.set_show_content(True)
+            else:
+                self._split.set_show_content(False)
 
     def _on_row_activated(self, _listview, position: int) -> None:
         """Open the Removal Preview for the activated item."""
-        self._open_preview(self._store.get_item(position).item)
+        if (item_obj := self._store.get_item(position)) is not None:
+            self._open_preview(item_obj.item)
 
     def _open_preview(self, item: InstalledItem) -> None:
+        if self.get_visible_dialog() is not None:
+            return
         backend = self._by_source.get(item.source)
         if backend:
             PreviewDialog(
@@ -336,33 +326,53 @@ class MainWindow(Adw.ApplicationWindow):
             ).present(self)
 
     def _open_cleanup(self) -> None:
-        CleanupDialog(self._by_source, on_cleaned=self._start_scan).present(self)
+        if self.get_visible_dialog() is None:
+            CleanupDialog(self._by_source, on_cleaned=self._start_scan).present(self)
 
     def _open_repair(self) -> None:
-        RepairDialog(on_repaired=self._start_scan).present(self)
+        if self.get_visible_dialog() is None:
+            RepairDialog(on_repaired=self._start_scan).present(self)
+
+    def _open_history(self) -> None:
+        if self.get_visible_dialog() is None:
+            HistoryDialog(on_reinstalled=self._start_scan).present(self)
+
+    def _open_preferences(self) -> None:
+        if self._preferences is not None and self.get_visible_dialog() is None:
+            PreferencesDialog(self._preferences, on_changed=self._start_scan).present(self)
 
     # -- scanning -----------------------------------------------------------
 
     def _start_scan(self) -> None:
+        if self._worker:
+            self._worker.cancel()
         if self._checker:
             self._checker.cancel()
+            self._checker = None
+        self._scan_gen += 1
+        gen = self._scan_gen
         self._checking_checksums = False
+        self._banner.set_revealed(False)
+        self._repair_banner.set_revealed(False)
         self._progress.set_fraction(0)
         self._header_title.set_subtitle(_("Scanning…"))
         self._stack.set_visible_child_name("scanning")
-        self._worker = ScanWorker(
+        worker = ScanWorker(
             self._backends,
-            on_progress=self._on_progress,
-            on_done=self._on_done,
-            on_cancelled=lambda: self._show_message(_("Scan cancelled"), _("The list may be incomplete.")),
-            on_failed=lambda e: self._show_message(_("Scan failed"), str(e)),
+            on_progress=lambda d, t: (not self._destroyed and worker is self._worker) and self._on_progress(d, t),
+            on_done=lambda inv: (not self._destroyed and worker is self._worker) and self._on_done(inv, gen),
+            on_cancelled=lambda: (not self._destroyed and worker is self._worker) and self._show_message(
+                _("Scan cancelled"), _("The list may be incomplete.")),
+            on_failed=lambda e: (not self._destroyed and worker is self._worker) and self._show_message(
+                _("Scan failed"), str(e)),
         )
-        self._worker.start()
+        self._worker = worker
+        worker.start()
 
     def _on_progress(self, done: int, total: int) -> None:
-        self._progress.set_fraction(done / total if total else 1)
+        self._progress.set_fraction(clamp_fraction(done, total) if total else 1.0)
 
-    def _on_done(self, inventory: Inventory) -> None:
+    def _on_done(self, inventory: Inventory, gen: int) -> None:
         self._inventory = inventory
         rated = ratings_available(inventory.items)
         self._trust.set_sensitive(rated)
@@ -374,13 +384,18 @@ class MainWindow(Adw.ApplicationWindow):
         self._banner.set_revealed(bool(notice))
         self._stack.set_visible_child_name("list")
         # A scan that finds an interrupted or broken package system offers Repair.
-        BackgroundCall(lambda: describe_problem("/"), on_done=self._on_health,
-                       on_failed=lambda _e: None).start()
+        BackgroundCall(
+            lambda: describe_problem("/"),
+            on_done=lambda p: (not self._destroyed and gen == self._scan_gen) and self._on_health(p),
+            on_failed=lambda _e: None,
+        ).start()
         if self._verify_checksums:
-            self._checker = ChecksumWorker(
+            checker = ChecksumWorker(
                 Path("/"), inventory.items, ChecksumCache(default_cache_path()),
-                on_done=self._on_checked)
-            self._checker.start()
+                on_done=lambda r: (not self._destroyed and checker is self._checker) and self._on_checked(r),
+            )
+            self._checker = checker
+            checker.start()
 
     def _on_health(self, problem: str) -> None:
         self._repair_banner.set_title(problem)
@@ -390,15 +405,16 @@ class MainWindow(Adw.ApplicationWindow):
         self._checking_checksums = False
         self._inventory.apply_checksums(results)
         selected = self._selection.get_selected_item()
+        selected_key = _item_key(selected.item) if selected is not None else None
         self._refresh()
-        if selected is not None:  # the refresh rebuilt the list: keep the open item selected
+        if selected_key is not None:  # the refresh rebuilt the list: keep the open item selected
             for position, row in enumerate(self._store):
-                if (row.item.source, row.item.name) == (selected.item.source, selected.item.name):
+                if _item_key(row.item) == selected_key:
                     self._selection.set_selected(position)
                     break
 
     def _show_message(self, title: str, description: str) -> None:
         self._header_title.set_subtitle("")
         self._message.set_title(title)
-        self._message.set_description(description)
+        self._message.set_description(escape_markup(description))
         self._stack.set_visible_child_name("message")

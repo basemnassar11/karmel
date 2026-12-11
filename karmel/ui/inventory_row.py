@@ -9,6 +9,7 @@ from gi.repository import Gtk, Pango
 from karmel.core.model import InstalledItem
 from karmel.i18n import _
 from karmel.ui.details_pane import set_item_icon
+from karmel.ui.dialog_pages import set_accessible_label
 from karmel.ui.row_text import describe, trust_icon
 
 
@@ -24,13 +25,13 @@ def _setup_row(_factory, list_item: Gtk.ListItem, on_remove: Callable[[Installed
     icon = Gtk.Image(pixel_size=32, valign=Gtk.Align.CENTER)
 
     title = Gtk.Label(
-        xalign=0, halign=Gtk.Align.START, hexpand=True,
-        ellipsize=Pango.EllipsizeMode.END,
+        halign=Gtk.Align.START, hexpand=True,
+        ellipsize=Pango.EllipsizeMode.END, single_line_mode=True,
     )
     title.add_css_class("heading")
     subtitle = Gtk.Label(
-        xalign=0, halign=Gtk.Align.START, hexpand=True,
-        ellipsize=Pango.EllipsizeMode.END,
+        halign=Gtk.Align.START, hexpand=True,
+        ellipsize=Pango.EllipsizeMode.END, single_line_mode=True,
     )
     subtitle.add_css_class("dim-label")
     subtitle.add_css_class("caption")
@@ -72,12 +73,16 @@ def _setup_row(_factory, list_item: Gtk.ListItem, on_remove: Callable[[Installed
 
 
 def _bind_row(_factory, list_item: Gtk.ListItem) -> None:
-    item = list_item.get_item().item
+    obj = list_item.get_item()
+    if obj is None:
+        return
+    item = obj.item
     list_item._karmel_item = item
     row = list_item.get_child()
     icon = row.get_first_child()
     text = icon.get_next_sibling()
     meta = text.get_next_sibling()
+    remove = meta.get_next_sibling()
 
     title, subtitle = text.get_first_child(), text.get_last_child()
     trust_row, size = meta.get_first_child(), meta.get_last_child()
@@ -90,3 +95,6 @@ def _bind_row(_factory, list_item: Gtk.ListItem) -> None:
     shield.set_from_icon_name(trust_icon(described.trust_level))
     trust.set_label(described.trust)
     size.set_label(described.size)
+    action_label = _("Preview removal of {name}").format(name=item.name)
+    remove.set_tooltip_text(action_label)
+    set_accessible_label(remove, action_label)

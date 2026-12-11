@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from gi.repository import GLib
-
 from karmel.core.reinstall import FILE_SOURCES, blocked_reason
 from karmel.history import HistoryEntry, HistoryStep
 from karmel.i18n import _
 from karmel.ui.operation_text import freed_text, step_name
+from karmel.ui.row_text import format_size
 
 EMPTY_TEXT = _("Nothing has been removed or cleaned up yet.")
 
@@ -55,7 +54,7 @@ def _step_line(step: HistoryStep) -> str:
     outcome = _("done") if step.outcome == "done" else _("failed")
     line = f"{step_name(step.name)}: {outcome}"
     if step.space_freed > 0:
-        line += ", " + _("{size} freed").format(size=GLib.format_size(step.space_freed))
+        line += ", " + _("{size} freed").format(size=format_size(step.space_freed))
     elif step.space_freed < 0:
         line += ", " + freed_text(step.space_freed)
     if step.home_folder:
@@ -63,11 +62,18 @@ def _step_line(step: HistoryStep) -> str:
     return line
 
 
+def _format_when(entry: HistoryEntry) -> str:
+    try:
+        return entry.time.astimezone().strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return entry.time.strftime("%Y-%m-%d %H:%M")
+
+
 def describe_entry(entry: HistoryEntry) -> EntryText:
-    when = entry.time.astimezone().strftime("%Y-%m-%d %H:%M")
+    when = _format_when(entry)
     subtitle = _("{when} · {user}").format(when=when, user=entry.user.name)
     if entry.space_freed > 0:
-        subtitle += " · " + _("{size} freed").format(size=GLib.format_size(entry.space_freed))
+        subtitle += " · " + _("{size} freed").format(size=format_size(entry.space_freed))
     details = []
     if entry.orphaned_dependencies:
         details.append(_("Removed along with it: {names}").format(
@@ -76,5 +82,6 @@ def describe_entry(entry: HistoryEntry) -> EntryText:
     removed = entry.kind == "remove" and entry.status == "done"
     if removed and entry.source in FILE_SOURCES:  # an AppImage or Manual Install says it cannot come back
         details.append(blocked_reason(entry))
-    return EntryText(_kind_title(entry.kind, ", ".join(entry.items)), subtitle, _status(entry), tuple(details),
+    items_label = ", ".join(entry.items) or _("Unknown item")
+    return EntryText(_kind_title(entry.kind, items_label), subtitle, _status(entry), tuple(details),
                      reinstallable=removed and not blocked_reason(entry))

@@ -18,6 +18,11 @@ TRUST_NOTE = _(
 )
 
 
+def format_size(size: int) -> str:
+    """Format a byte count cleanly without overflowing GLib on negative values."""
+    return GLib.format_size(max(0, size))
+
+
 def trust_label(level: TrustLevel) -> str:
     return {
         TrustLevel.TRUSTED: _("Trusted"),
@@ -102,7 +107,7 @@ def describe(item: InstalledItem, home: Path | None = None) -> RowText:
     return RowText(
         title=item.name,
         subtitle=" · ".join(parts),
-        size=GLib.format_size(item.installed_size),
+        size=format_size(item.installed_size),
         trust=trust_label(level),
         trust_level=level,
     )

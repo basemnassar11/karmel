@@ -31,6 +31,9 @@ class KarmelApp(Adw.Application):
         GLib.set_application_name(_("Karmel"))
 
     def do_activate(self):
+        if not self._smoke_test and (existing := self.get_active_window()) is not None:
+            existing.present()
+            return
         prefs = Preferences()
         backends = [
             AptBackend(),

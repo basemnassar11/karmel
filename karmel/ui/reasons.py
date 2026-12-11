@@ -16,9 +16,9 @@ REASONS = {
 
 def reason_text(code: str, params: dict, fallback: str) -> str:
     template = REASONS.get(code)
-    if template is None:
+    if template is None or not isinstance(params, dict):
         return fallback
     try:
         return template.format(**params)
-    except (KeyError, IndexError, ValueError):
+    except (KeyError, IndexError, ValueError, TypeError):
         return fallback

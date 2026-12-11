@@ -5,8 +5,6 @@ The step rows and the per-step summary lines are the Removal's own (preview_text
 
 from __future__ import annotations
 
-from gi.repository import GLib
-
 from karmel.core.model import CleanupKind
 from karmel.core.system_cleanup import CleanupPreview
 from karmel.i18n import _
@@ -14,6 +12,7 @@ from karmel.ui.reasons import reason_text
 from karmel.launcher import Outcome, OutcomeKind
 from karmel.ui.operation_text import ResultText, result_text, step_line
 from karmel.ui.preview_text import ConfirmText
+from karmel.ui.row_text import format_size
 
 
 def ticked_steps(preview: CleanupPreview, ticks: dict[CleanupKind, bool]) -> list[CleanupKind]:
@@ -31,8 +30,8 @@ def cleanup_confirm_text(preview: CleanupPreview, ticks: dict[CleanupKind, bool]
 
 def cleanup_space_text(preview: CleanupPreview, ticks: dict[CleanupKind, bool]) -> str:
     """The estimate for the steps still ticked."""
-    size = sum(s.size for s in preview.steps if s.ticked and ticks.get(s.kind, True))
-    return _("About {size} will be freed").format(size=GLib.format_size(size))
+    size = sum(max(0, s.size) for s in preview.steps if s.ticked and ticks.get(s.kind, True))
+    return _("About {size} will be freed").format(size=format_size(size))
 
 
 def cleanup_phase_text(phase: str) -> str:
@@ -44,7 +43,7 @@ def cleanup_phase_text(phase: str) -> str:
 def cleanup_result_text(outcome: Outcome) -> ResultText:
     kind = outcome.kind
     if kind is OutcomeKind.DONE:
-        freed = (_("{size} was freed.").format(size=GLib.format_size(outcome.space_freed))
+        freed = (_("{size} was freed.").format(size=format_size(outcome.space_freed))
                  if outcome.space_freed > 0 else _("No space was freed."))
         lines = [freed, *(step_line(s) for s in outcome.steps)]
         if outcome.stopped_after:

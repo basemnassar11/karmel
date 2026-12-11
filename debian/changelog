@@ -1,3 +1,9 @@
+karmel (0.2.1) noble; urgency=medium
+
+  * Polish UI layout, icon fallback, empty repair state, and RTL/markup hardening
+
+ -- Basem Nassar <basemnassar11@users.noreply.github.com>  Fri, 11 Dec 2026 10:50:44 +0000
+
 karmel (0.2.0) noble; urgency=medium
 
   * Overhaul main workbench and Operation dialogs

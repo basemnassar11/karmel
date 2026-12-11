@@ -9,7 +9,7 @@ from gi.repository import GLib
 from karmel.core.browse import SortKey
 from karmel.core.model import InstalledItem
 from karmel.i18n import _
-from karmel.ui.row_text import details as trust_details, short_path
+from karmel.ui.row_text import details as trust_details, format_size, short_path
 
 
 def date_label() -> str:
@@ -23,10 +23,14 @@ def sort_label(key: SortKey) -> str:
 
 def _format_date(item: InstalledItem) -> str:
     when = item.installed_date
-    return (
-        GLib.DateTime.new_from_unix_local(int(when.timestamp())).format("%-d %b %Y")
-        if when else _("Unknown")
-    )
+    if not when:
+        return _("Unknown")
+    try:
+        dt = GLib.DateTime.new_from_unix_local(int(when.timestamp()))
+    except (OSError, OverflowError, ValueError):
+        dt = None
+    formatted = dt.format("%-d %b %Y") if dt is not None else None
+    return formatted or _("Unknown")
 
 
 def _source_detail(item: InstalledItem) -> str:
@@ -67,7 +71,7 @@ def details(item: InstalledItem) -> list[tuple[str, str]]:
     if item.file_facts:
         rows.append((_("Location"), item.file_facts.path))
     rows.extend([
-        (_("Size"), GLib.format_size(item.installed_size)),
+        (_("Size"), format_size(item.installed_size)),
         (date_label(), _format_date(item)),
         (_("Description"), item.description or _("No description")),
         (_("Trust Rating"), trust.rating),

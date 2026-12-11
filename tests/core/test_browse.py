@@ -78,3 +78,16 @@ def test_sort_by_installed_date_puts_unknown_dates_first_ascending(fixture_inven
 def test_trust_filter_is_inactive_until_ratings_exist(fixture_inventory):
     assert ratings_available(fixture_inventory) is True
     assert ratings_available([item("a"), item("b")]) is False
+
+
+def test_search_matches_arabic_and_persian_yeh_kaf_without_stripping_zwnj():
+    items = [
+        item("کتاب\u200cخوان", description="برنامه فارسی"),
+        item("دليل", description="أداة عربية"),
+    ]
+    # Arabic keyboard Yeh (ي) and Kaf (ك) match Persian Keheh (ک) and Farsi Yeh (ی).
+    assert names(browse(items, View(text="كتاب"))) == ["کتاب\u200cخوان"]
+    assert names(browse(items, View(text="فارس\u064a"))) == ["کتاب\u200cخوان"]
+    # ZWNJ is preserved, so searching the exact compound with ZWNJ matches.
+    assert names(browse(items, View(text="کتاب\u200cخوان"))) == ["کتاب\u200cخوان"]
+    assert names(browse(items, View(text="دلیل"))) == ["دليل"]

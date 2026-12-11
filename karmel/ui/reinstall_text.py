@@ -51,11 +51,14 @@ def reinstall_phase_text(phase: str) -> str:
 def reinstall_result_text(outcome: Outcome) -> ResultText:
     kind = outcome.kind
     if kind is OutcomeKind.DONE:
-        lines = [_("Installed: {names}.").format(names=", ".join(outcome.installed))]
+        lines = ([_("Installed: {names}.").format(names=", ".join(outcome.installed))]
+                 if outcome.installed else [])
         if outcome.restored:
             lines.append(_("Its backed-up data was restored."))
         if problem := outcome.message.removeprefix("Reinstalled.").strip():  # e.g. the backup could not be restored
             lines.append(problem)
+        if not lines:
+            lines.append(_("The item was reinstalled."))
         return ResultText(_("Reinstalled"), "\n".join(lines))
     if kind in (OutcomeKind.DISMISSED, OutcomeKind.NOT_AUTHORIZED, OutcomeKind.UNAVAILABLE):
         return ResultText(_("Nothing changed"), outcome.message)

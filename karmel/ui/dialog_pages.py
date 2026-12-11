@@ -5,10 +5,45 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gtk, Pango
 
 from karmel.i18n import _
 from karmel.launcher import Outcome, OutcomeKind
+
+
+def escape_markup(text: str) -> str:
+    """Escape &, <, and > for GTK/Adw markup properties without altering quotes."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def clamp_fraction(done: int | float, total: int | float) -> float:
+    """Clamp progress fractions into [0.0, 1.0] safely, even if total <= 0."""
+    if total <= 0:
+        return 0.0
+    return min(1.0, max(0.0, done / total))
+
+
+def set_accessible_label(widget: Gtk.Widget, label: str) -> None:
+    """Set the screen-reader accessible label on a widget."""
+    widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+
+
+def plain_action_row(title: str, subtitle: str = "", **kwargs) -> Adw.ActionRow:
+    """Build an Adw.ActionRow with markup disabled before setting title/subtitle."""
+    row = Adw.ActionRow(use_markup=False, **kwargs)
+    row.set_title(title)
+    if subtitle:
+        row.set_subtitle(subtitle)
+    return row
+
+
+def plain_expander_row(title: str, subtitle: str = "", **kwargs) -> Adw.ExpanderRow:
+    """Build an Adw.ExpanderRow with markup disabled before setting title/subtitle."""
+    row = Adw.ExpanderRow(use_markup=False, **kwargs)
+    row.set_title(title)
+    if subtitle:
+        row.set_subtitle(subtitle)
+    return row
 
 
 @dataclass(frozen=True)
@@ -33,7 +68,7 @@ def build_working_page(
     )
     bar: Gtk.ProgressBar | None = None
     if progress:
-        bar = Gtk.ProgressBar(show_text=True, text=title)
+        bar = Gtk.ProgressBar(show_text=True, text=title, ellipsize=Pango.EllipsizeMode.END)
         heading = Gtk.Label(label=title, wrap=True, justify=Gtk.Justification.CENTER)
         heading.add_css_class("heading")
         box.append(heading)
@@ -121,6 +156,8 @@ def build_confirm_bar(
 def set_confirm_state(button: Gtk.Button, reason_label: Gtk.Label, label: str, sensitive: bool, reason: str) -> None:
     """Update the confirm button sensitivity and show/hide the reason caption cleanly."""
     button.set_label(label)
+    if isinstance(child := button.get_child(), Gtk.Label):
+        child.set_ellipsize(Pango.EllipsizeMode.END)
     button.set_sensitive(sensitive)
     reason_label.set_label(reason)
     reason_label.set_visible(bool(reason))

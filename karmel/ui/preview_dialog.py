@@ -16,7 +16,8 @@ from karmel.machine_facts import read_machine_facts
 from karmel.ui.cleanup_group import build_cleanup_group
 from karmel.ui.dialog_pages import (
     build_confirm_bar, build_operating_page, build_outcome_page, build_working_page,
-    outcome_icon_name, set_confirm_state,
+    clamp_fraction, escape_markup, outcome_icon_name, plain_action_row, set_accessible_label,
+    set_confirm_state,
 )
 from karmel.ui.operation_text import cancel_state, phase_text, result_text
 from karmel.ui.preview_text import (
@@ -25,6 +26,7 @@ from karmel.ui.preview_text import (
 )
 from karmel.ui.preview_worker import PreviewWorker
 from karmel.ui.operation_worker import OperationWorker
+from karmel.ui.row_text import format_size
 
 
 class PreviewDialog(Adw.Dialog):
@@ -53,6 +55,7 @@ class PreviewDialog(Adw.Dialog):
         self._worker: PreviewWorker | None = None
         self._shown: list[Adw.PreferencesGroup] = []
         self._outcome_next = "close"
+        self._closed = False
 
         self._stack = Gtk.Stack()
         working_page, progress = build_working_page(
@@ -85,8 +88,12 @@ class PreviewDialog(Adw.Dialog):
         view.add_bottom_bar(self._confirm_bar)
         self.set_child(view)
 
-        self.connect("closed", lambda _d: self._cancel_worker())
+        self.connect("closed", self._on_closed)
         self._replan()
+
+    def _on_closed(self, _dialog) -> None:
+        self._closed = True
+        self._cancel_worker()
 
     # -- pages ------------------------------------------------------------
 
@@ -124,10 +131,17 @@ class PreviewDialog(Adw.Dialog):
             icon_name="dialog-error-symbolic",
             title=_("Could not work out the result"),
         )
-        close = Gtk.Button(label=_("Close"), halign=Gtk.Align.CENTER)
+        retry = Gtk.Button(label=_("Try again"))
+        retry.add_css_class("suggested-action")
+        retry.add_css_class("pill")
+        retry.connect("clicked", lambda _b: self._replan())
+        close = Gtk.Button(label=_("Close"))
         close.add_css_class("pill")
         close.connect("clicked", lambda _b: self.close())
-        self._error.set_child(close)
+        actions = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        actions.append(retry)
+        actions.append(close)
+        self._error.set_child(actions)
         return self._error
 
     # -- planning -----------------------------------------------------------
@@ -141,7 +155,7 @@ class PreviewDialog(Adw.Dialog):
         worker = PreviewWorker(
             self._backend, self._item, self._mode, frozenset(self._keep), self._machine,
             inventory=self._inventory, home=self._home, system_root=self._system_root,
-            on_progress=lambda d, t: self._current(worker) and self._progress.set_fraction(d / t),
+            on_progress=lambda d, t: self._current(worker) and self._progress.set_fraction(clamp_fraction(d, t)),
             on_done=lambda p: self._current(worker) and self._show(p),
             on_cancelled=lambda: None,
             on_failed=lambda e: self._current(worker) and self._fail(e),
@@ -150,7 +164,7 @@ class PreviewDialog(Adw.Dialog):
         worker.start()
 
     def _current(self, worker: PreviewWorker) -> bool:
-        return worker is self._worker  # a cancelled plan may still report; ignore it
+        return not self._closed and worker is self._worker  # a cancelled plan may still report; ignore it
 
     def _cancel_worker(self) -> None:
         if self._worker:
@@ -191,7 +205,7 @@ class PreviewDialog(Adw.Dialog):
         self._add_notes(_("Files"), file_lines(preview))
         self._add_leftover_group(preview)
         self._add_cleanup_group(preview)
-        self._space.set_label(space_summary(preview))
+        self._space.set_label(_("Nothing will be removed") if preview.refused else space_summary(preview))
         confirm = confirm_text(preview)
         set_confirm_state(self._confirm, self._reason, confirm.label, confirm.sensitive, confirm.reason)
         self._confirm_bar.set_visible(True)
@@ -201,12 +215,13 @@ class PreviewDialog(Adw.Dialog):
         """Leftover User Data: always listed, ticked by default only under Remove completely."""
         if not preview.leftover_user_data:
             return
-        group = Adw.PreferencesGroup(title=LEFTOVERS_HEADING)
+        group = Adw.PreferencesGroup(title=GLib.markup_escape_text(LEFTOVERS_HEADING))
         for entry in preview.leftover_user_data:
             title, subtitle = leftover_text(entry)
-            row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=subtitle)
+            row = plain_action_row(title, subtitle, title_lines=0)
             check = Gtk.CheckButton(active=self._leftover_ticks.get(entry.path, entry.ticked),
                                     valign=Gtk.Align.CENTER)
+            set_accessible_label(check, title)
             check.connect("toggled", lambda c, p=entry.path: self._leftover_ticks.__setitem__(p, c.get_active()))
             row.add_prefix(check)
             row.set_activatable_widget(check)
@@ -229,9 +244,9 @@ class PreviewDialog(Adw.Dialog):
     def _add_notes(self, title: str, lines: list[str], *, icon: str = "") -> None:
         if not lines:
             return
-        group = Adw.PreferencesGroup(title=title)
+        group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
         for line in lines:
-            row = Adw.ActionRow(title=GLib.markup_escape_text(line), title_lines=0)
+            row = plain_action_row(line, title_lines=0)
             if icon:
                 row.add_prefix(Gtk.Image(icon_name=icon, valign=Gtk.Align.CENTER))
             group.add(row)
@@ -241,12 +256,12 @@ class PreviewDialog(Adw.Dialog):
     def _add_group(self, title: str, rows: list, *, tickable: bool) -> None:
         if not rows:
             return
-        group = Adw.PreferencesGroup(title=title)
+        group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
         for item, ticked in rows:
-            row = Adw.ActionRow(title=GLib.markup_escape_text(item.name),
-                                subtitle=GLib.format_size(item.installed_size))
+            row = plain_action_row(item.name, format_size(item.installed_size), title_lines=0)
             if tickable:
                 check = Gtk.CheckButton(active=ticked, valign=Gtk.Align.CENTER)
+                set_accessible_label(check, item.name)
                 check.connect("toggled", self._on_tick, item.name)
                 row.add_prefix(check)
                 row.set_activatable_widget(check)
@@ -263,8 +278,9 @@ class PreviewDialog(Adw.Dialog):
     def _start_operation(self) -> None:
         """Confirm: send exactly the Preview on screen. pkexec shows the password dialog."""
         preview = self._preview
-        if preview is None or preview.refused:
+        if preview is None or preview.refused or self._operation is not None:
             return
+        self._confirm.set_sensitive(False)
         self._cancel_worker()
         self.set_can_close(False)  # closing now could hide a half-finished removal
         self._confirm_bar.set_visible(False)
@@ -287,7 +303,7 @@ class PreviewDialog(Adw.Dialog):
         if event["event"] == "phase":
             self._set_phase(event["phase"], bool(event.get("cancellable")))
         elif event["event"] == "progress" and event.get("total"):
-            self._op.progress.set_fraction(event["done"] / event["total"])
+            self._op.progress.set_fraction(clamp_fraction(event["done"], event["total"]))
 
     def _set_phase(self, phase: str, cancellable: bool) -> None:
         self._op.label.set_label(phase_text(phase))
@@ -303,7 +319,7 @@ class PreviewDialog(Adw.Dialog):
         text = result_text(outcome)
         self._outcome.set_icon_name(outcome_icon_name(outcome))
         self._outcome.set_title(text.title)
-        self._outcome.set_description(text.description)
+        self._outcome.set_description(escape_markup(text.description))
         self._outcome_next = ("replan" if text.replan else "retry" if text.retry
                               else "repair" if text.repair else "close")
         self._outcome_button.set_label(
@@ -326,6 +342,6 @@ class PreviewDialog(Adw.Dialog):
 
     def _fail(self, error: Exception) -> None:
         self._confirm_bar.set_visible(False)
-        self._error.set_description(str(error))
+        self._error.set_description(escape_markup(str(error)))
         self._confirm.set_sensitive(False)
         self._stack.set_visible_child_name("error")

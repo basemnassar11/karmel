@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from gi.repository import GLib
-
 from karmel.core.model import (
     CleanupEntry, CleanupKind, CleanupStep, LeftoverEntry, Preview,
 )
 from karmel.i18n import _
+from karmel.ui.row_text import format_size
 
 ORPHANS_HEADING = _("Removed along with it")
 DEPENDENTS_HEADING = _("These apps will also be removed")
@@ -63,40 +62,41 @@ def refusal_lines(preview: Preview) -> list[str]:
 def file_lines(preview: Preview) -> list[str]:
     """One line per file or directory the item itself is, saying whether it goes to the Trash."""
     return [
-        f"{f.path} " + (_("(moved to Trash; empty Trash to free it)") if f.to_trash else _("(deleted)"))
+        (_("{path} (moved to Trash; empty Trash to free it)")
+         if f.to_trash else _("{path} (deleted)")).format(path=f.path)
         for f in preview.files
     ]
 
 
 def space_text(preview: Preview) -> str:
-    return _("About {size} will be freed").format(size=GLib.format_size(preview.space_freed))
+    return _("About {size} will be freed").format(size=format_size(preview.space_freed))
 
 
 def trash_text(preview: Preview) -> str:
     """What goes to the Trash instead of being deleted: it frees no space until it is emptied."""
-    if not preview.trashed_size:
+    if preview.trashed_size <= 0:
         return ""
     return _("{size} will be moved to the Trash; empty Trash to free it.").format(
-        size=GLib.format_size(preview.trashed_size))
+        size=format_size(preview.trashed_size))
 
 
 def space_summary(preview: Preview) -> str:
     """The estimate of space freed (deleted files only), then what goes to the Trash apart."""
     trash = trash_text(preview)
-    if trash and not preview.space_freed:
+    if trash and preview.space_freed <= 0:
         return trash
     return f"{space_text(preview)}. {trash}" if trash else space_text(preview)
 
 
 def leftover_text(entry: LeftoverEntry) -> tuple[str, str]:
     """Title and subtitle of a Leftover User Data row: the full path, then the size."""
-    return str(entry.path), GLib.format_size(entry.size)
+    return str(entry.path), format_size(entry.size)
 
 
 def cleanup_entry_text(entry: CleanupEntry) -> tuple[str, str]:
     """Title and subtitle of a Cleanup Step's entry: the name, then its detail and size."""
-    size = GLib.format_size(entry.size)
-    if entry.detail and not entry.size:
+    size = format_size(entry.size)
+    if entry.detail and entry.size <= 0:
         return entry.name, entry.detail  # a link or entry has no size worth showing
     return entry.name, f"{entry.detail} \u00b7 {size}" if entry.detail else size
 
@@ -113,7 +113,7 @@ def cleanup_step_text(step: CleanupStep) -> tuple[str, str]:
     count = _("1 item") if len(step.entries) == 1 else _("{n} items").format(n=len(step.entries))
     if step.kind is CleanupKind.LEFT_BEHIND:
         return title, count
-    text = _("{count}, {size}").format(count=count, size=GLib.format_size(step.size))
+    text = _("{count}, {size}").format(count=count, size=format_size(step.size))
     if step.kind is CleanupKind.OLD_SNAP_REVISIONS:
         text += " " + _("Those snaps cannot roll back to an earlier version afterwards.")
     return title, text

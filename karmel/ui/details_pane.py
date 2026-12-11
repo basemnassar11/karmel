@@ -5,13 +5,14 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 
-from gi.repository import Adw, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from karmel.core.model import InstalledItem
 from karmel.i18n import _
 from karmel.ui.details_text import overview_facts
+from karmel.ui.dialog_pages import plain_action_row, set_accessible_label
 from karmel.ui.row_text import (
-    TRUST_NOTE, details as trust_details, item_fallback_icon, trust_icon,
+    TRUST_NOTE, details as trust_details, format_size, item_fallback_icon, trust_icon,
 )
 
 
@@ -19,10 +20,13 @@ def set_item_icon(image: Gtk.Image, item: InstalledItem) -> None:
     """Populate a Gtk.Image from the item's file path, themed icon name, or Source fallback."""
     if item.icon and os.path.isfile(item.icon):  # snapd's "/v2/icons/..." is not a local file
         image.set_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(item.icon)))
-    elif item.icon and not item.icon.startswith("/"):
-        image.set_from_icon_name(item.icon)
-    else:
-        image.set_from_icon_name(item_fallback_icon(item))
+        return
+    if item.icon and not item.icon.startswith("/"):
+        display = Gdk.Display.get_default()
+        if display is None or Gtk.IconTheme.get_for_display(display).has_icon(item.icon):
+            image.set_from_icon_name(item.icon)
+            return
+    image.set_from_icon_name(item_fallback_icon(item))
 
 
 class DetailsPane(Adw.Bin):
@@ -49,7 +53,7 @@ class DetailsPane(Adw.Bin):
 
     def _build_empty_page(self) -> Gtk.Widget:
         page = Adw.StatusPage(
-            icon_name="applications-system-symbolic",
+            icon_name="package-x-generic-symbolic",
             title=_("Select an Item"),
             description=_(
                 "Choose any installed item from the list to inspect its source, "
@@ -62,13 +66,15 @@ class DetailsPane(Adw.Bin):
     def _build_details_page(self) -> Gtk.Widget:
         self._icon = Gtk.Image(pixel_size=48, valign=Gtk.Align.CENTER)
         self._item_name = Gtk.Label(
-            xalign=0, halign=Gtk.Align.START, wrap=True,
+            halign=Gtk.Align.START, wrap=True,
             wrap_mode=Pango.WrapMode.WORD_CHAR,
+            natural_wrap_mode=Gtk.NaturalWrapMode.NONE,
         )
         self._item_name.add_css_class("title-3")
         self._item_sub = Gtk.Label(
-            xalign=0, halign=Gtk.Align.START, wrap=True,
+            halign=Gtk.Align.START, wrap=True,
             wrap_mode=Pango.WrapMode.WORD_CHAR,
+            natural_wrap_mode=Gtk.NaturalWrapMode.NONE,
         )
         self._item_sub.add_css_class("dim-label")
         self._item_sub.add_css_class("caption")
@@ -80,7 +86,11 @@ class DetailsPane(Adw.Bin):
         title_box.append(self._item_name)
         title_box.append(self._item_sub)
 
-        self._remove_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        identity = Gtk.Box(spacing=12)
+        identity.append(self._icon)
+        identity.append(title_box)
+
+        self._remove_button = Gtk.Button(halign=Gtk.Align.START, margin_start=60)
         self._remove_button.add_css_class("pill")
         button_box = Gtk.Box(spacing=6)
         button_box.append(Gtk.Image(icon_name="user-trash-symbolic"))
@@ -89,11 +99,10 @@ class DetailsPane(Adw.Bin):
         self._remove_button.connect("clicked", lambda _b: self._item and self._on_remove(self._item))
 
         hero = Gtk.Box(
-            spacing=12,
-            margin_top=10, margin_bottom=10, margin_start=12, margin_end=12,
+            orientation=Gtk.Orientation.VERTICAL, spacing=10,
+            margin_top=12, margin_bottom=12, margin_start=12, margin_end=12,
         )
-        hero.append(self._icon)
-        hero.append(title_box)
+        hero.append(identity)
         hero.append(self._remove_button)
 
         hero_group = Adw.PreferencesGroup()
@@ -111,47 +120,41 @@ class DetailsPane(Adw.Bin):
 
         set_item_icon(self._icon, item)
         self._item_name.set_label(item.name)
-        self._item_sub.set_label(f"{GLib.format_size(item.installed_size)} · {item.source.label}")
+        self._item_sub.set_label(f"{format_size(item.installed_size)} · {item.source.label}")
+        set_accessible_label(self._remove_button, _("Remove {name}").format(name=item.name))
 
         for group in self._shown_groups:
             self._page.remove(group)
         self._shown_groups = []
 
-        overview = Adw.PreferencesGroup(title=_("Overview"))
+        overview = Adw.PreferencesGroup(title=GLib.markup_escape_text(_("Overview")))
         for label, value in overview_facts(item):
-            row = Adw.ActionRow(
-                title=GLib.markup_escape_text(label),
-                subtitle=GLib.markup_escape_text(value),
-                subtitle_selectable=True,
-                subtitle_lines=0,
-            )
+            row = plain_action_row(label, value, subtitle_selectable=True, subtitle_lines=0)
             row.add_css_class("property")
             overview.add(row)
         self._page.add(overview)
         self._shown_groups.append(overview)
 
         trust = trust_details(item)
-        trust_group = Adw.PreferencesGroup(
-            title=GLib.markup_escape_text(_("Trust & Evidence")),
-            description=GLib.markup_escape_text(TRUST_NOTE),
-        )
-        rating_row = Adw.ActionRow(
-            title=_("Trust Rating"),
-            subtitle=GLib.markup_escape_text(trust.rating),
-            subtitle_selectable=True,
+        trust_group = Adw.PreferencesGroup(title=GLib.markup_escape_text(_("Trust & Evidence")))
+        rating_row = plain_action_row(
+            _("Trust Rating"), trust.rating, subtitle_selectable=True, subtitle_lines=0,
         )
         rating_row.add_css_class("property")
         rating_row.add_prefix(Gtk.Image(icon_name=trust_icon(trust.level), valign=Gtk.Align.CENTER))
         trust_group.add(rating_row)
 
         for line in trust.evidence:
-            ev_row = Adw.ActionRow(
-                title=GLib.markup_escape_text(line),
-                title_lines=0,
-            )
+            ev_row = plain_action_row(line, title_lines=0)
             ev_row.add_prefix(Gtk.Image(icon_name="info-outline-symbolic", valign=Gtk.Align.CENTER))
             trust_group.add(ev_row)
 
         self._page.add(trust_group)
         self._shown_groups.append(trust_group)
+
+        note_group = Adw.PreferencesGroup(description=GLib.markup_escape_text(TRUST_NOTE))
+        self._page.add(note_group)
+        self._shown_groups.append(note_group)
+        if hasattr(self._page, "scroll_to_top"):
+            self._page.scroll_to_top()
         self._stack.set_visible_child_name("details")
