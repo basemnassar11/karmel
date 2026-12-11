@@ -44,9 +44,10 @@ class _UnixConnection(http.client.HTTPConnection):
 class SnapBackend(SourceBackend):
     source = Source.SNAP
 
-    def __init__(self, socket_path: str | Path = SNAPD_SOCKET):
-        # Tests pass the socket of a fake snapd.
+    def __init__(self, socket_path: str | Path = SNAPD_SOCKET, snap_root: str | Path = "/snap"):
+        # Tests pass the socket of a fake snapd, and a folder standing in for /snap.
         self._socket = Path(socket_path)
+        self._snap_root = Path(snap_root)
 
     def is_available(self) -> bool:
         try:
@@ -79,7 +80,7 @@ class SnapBackend(SourceBackend):
         for done, snap in enumerate(snaps):
             if cancelled and cancelled():
                 raise ScanCancelled
-            items.append(_item(snap, tuple(sorted(interfaces.get(snap["name"], ())))))
+            items.append(_item(snap, tuple(sorted(interfaces.get(snap["name"], ()))), self._snap_root))
             if progress:
                 progress(done + 1, len(snaps))
         return items
@@ -160,7 +161,7 @@ def normal_channel(channel: str) -> str:
     return channel if "/" in channel else f"latest/{channel}"
 
 
-def _item(snap: dict, interfaces: tuple[str, ...]) -> InstalledItem:
+def _item(snap: dict, interfaces: tuple[str, ...], snap_root: Path) -> InstalledItem:
     launcher = any("desktop-file" in app for app in snap.get("apps", []))
     publisher = snap.get("publisher") or {}
     return InstalledItem(
@@ -173,7 +174,7 @@ def _item(snap: dict, interfaces: tuple[str, ...]) -> InstalledItem:
         has_visible_launcher=launcher,
         description=snap.get("description", ""),
         installed_date=_parse_date(snap.get("install-date")),
-        icon=snap.get("icon", ""),
+        icon=_icon_file(snap_root, snap["name"]),
         revision=snap["revision"],
         channel=snap.get("tracking-channel") or snap.get("channel", ""),
         snap=SnapFacts(
@@ -191,6 +192,16 @@ def _item(snap: dict, interfaces: tuple[str, ...]) -> InstalledItem:
             if app.get("daemon") and app.get("daemon-scope", "system") == "system"
         )),
     )
+
+
+def _icon_file(snap_root: Path, name: str) -> str:
+    """The snap's own icon, a file on disk (snapd's "icon" field is a path of its REST API, not one);
+    "" when the snap ships none."""
+    for extension in ("svg", "png"):
+        icon = snap_root / name / "current/meta/gui" / f"icon.{extension}"
+        if icon.is_file():
+            return str(icon)
+    return ""
 
 
 def _parse_date(text: str | None) -> datetime | None:

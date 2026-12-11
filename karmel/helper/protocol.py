@@ -11,7 +11,7 @@ import dataclasses
 import enum
 import json
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -62,12 +62,14 @@ class StepResult:
     name: str  # one of APT_STEPS
     outcome: str  # "done", "failed" or "skipped"
     space_freed: int = 0  # bytes; measured, so it can be negative when other programs wrote meanwhile
-    reason: str = ""  # why a step failed or was skipped
+    reason: str = ""  # why a step failed or was skipped, in English: the log's, and the window's fallback
     cleaned: tuple[str, ...] = ()  # package or file names the step took
+    code: str = ""  # a stable reason code the window translates (ui/reasons.py), with its parameters
+    params: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {"name": self.name, "outcome": self.outcome, "space_freed": self.space_freed,
-                "reason": self.reason, "cleaned": list(self.cleaned)}
+                "reason": self.reason, "cleaned": list(self.cleaned), "code": self.code, "params": self.params}
 
     @staticmethod
     def from_dict(data: dict) -> StepResult | None:
@@ -75,7 +77,9 @@ class StepResult:
         try:
             return StepResult(
                 str(data["name"]), str(data["outcome"]), int(data["space_freed"]),
-                str(data.get("reason", "")), tuple(str(n) for n in data.get("cleaned", ())))
+                str(data.get("reason", "")), tuple(str(n) for n in data.get("cleaned", ())),
+                str(data.get("code", "")),
+                {str(k): str(v) for k, v in p.items()} if isinstance(p := data.get("params"), dict) else {})
         except (KeyError, TypeError, ValueError):
             return None
 

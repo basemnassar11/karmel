@@ -32,18 +32,6 @@ def _kind_title(kind: str, items: str) -> str:
     }.get(kind, _("Operation on {items}")).format(items=items)
 
 
-def _step_name(name: str) -> str:
-    return {
-        "keep": _("Keep unticked dependencies"), "remove": _("Remove"),
-        "configure": _("Finish interrupted changes"), "fix-broken": _("Fix broken dependencies"),
-        "user_data": _("Move Leftover User Data to the Trash"),
-        "install": _("Install"), "mark_automatic": _("Mark dependencies as installed automatically"),
-        "restore_snapshot": _("Restore the backup of its data"),
-        "launchers_and_icons": _("Remove launcher, autostart entry and icons"),
-        "refresh_caches": _("Refresh the desktop and icon caches"),
-    }.get(name) or step_name(name)
-
-
 def _status(entry: HistoryEntry) -> str:
     if entry.status == "done":
         return _("Done")
@@ -63,9 +51,9 @@ def _status(entry: HistoryEntry) -> str:
 def _step_line(step: HistoryStep) -> str:
     if step.outcome in ("skipped", "failed") and step.reason:
         outcome = _("skipped") if step.outcome == "skipped" else _("failed")
-        return f"{_step_name(step.name)}: {outcome}. {step.reason}"
+        return f"{step_name(step.name)}: {outcome}. {step.reason}"
     outcome = _("done") if step.outcome == "done" else _("failed")
-    line = f"{_step_name(step.name)}: {outcome}"
+    line = f"{step_name(step.name)}: {outcome}"
     if step.space_freed > 0:
         line += ", " + _("{size} freed").format(size=GLib.format_size(step.space_freed))
     elif step.space_freed < 0:

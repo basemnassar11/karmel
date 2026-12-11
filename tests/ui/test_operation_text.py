@@ -117,3 +117,17 @@ def test_a_removal_the_user_stopped_between_steps_says_after_which_step():
     text = result_text(Outcome(OutcomeKind.DONE, removed=("app",), stopped_after=2))
 
     assert "Stopped by you after step 2. The steps after it did not run." in text.description
+
+
+def test_every_step_the_helper_can_name_has_a_friendly_label_in_summaries_and_History():
+    from karmel.helper.protocol import STEPS
+    from karmel.ui.history_text import describe_entry
+    from karmel.ui.operation_text import STEP_NAMES, step_name
+
+    wire = {n for names in STEPS.values() for n in names} | {
+        "keep", "remove", "configure", "fix-broken", "user_data", "install", "mark_automatic",
+        "restore_snapshot", "refresh_caches"}
+
+    assert wire <= set(STEP_NAMES)
+    assert all("_" not in step_name(n) and step_name(n)[0].isupper() for n in wire)
+    assert step_name("something_new") == "Something new"  # even a name this window has not heard of

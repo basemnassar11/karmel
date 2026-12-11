@@ -62,13 +62,13 @@ def _candidates(backend: AptBackend, name: str, previewed: Mapping[str, frozense
 def _run_one(name, system, backend, machine, previewed, progress) -> StepResult:
     try:
         if problem := describe_problem(system.root):
-            return StepResult(name, "failed", reason=(
-                f"The package system is not in a state to change safely. {problem}"))
+            return StepResult(name, "failed", reason=f"The package system is not in a state to change safely. {problem}",
+                              code="unsafe_state", params={"problem": problem})
         items, names = _candidates(backend, name, previewed)
         if hits := protected.check(items, machine):
-            return StepResult(name, "skipped", reason=(
-                "It would remove something the computer needs: "
-                f"{', '.join(h.item.name for h in hits)}."))
+            named = ", ".join(h.item.name for h in hits)
+            return StepResult(name, "skipped", reason=f"It would remove something the computer needs: {named}.",
+                              code="protected", params={"names": named})
         if not names:
             return StepResult(name, "done")
         free_before = free_space(under(system.root, APT_DIRS), system.root)
@@ -79,8 +79,12 @@ def _run_one(name, system, backend, machine, previewed, progress) -> StepResult:
         else:
             system.clean_cache()
         if left := set(names) & set(_candidates(backend, name, previewed)[1]):
-            raise RuntimeError(f"Still there afterwards: {', '.join(sorted(left))}.")
+            named = ", ".join(sorted(left))
+            return StepResult(name, "failed", reason=f"Still there afterwards: {named}.",
+                              code="still_there", params={"names": named})
         return StepResult(name, "done", free_space(under(system.root, APT_DIRS), system.root) - free_before, cleaned=names)
+    except LockBusy:
+        return StepResult(name, "failed", reason=_reason(LockBusy()), code="lock_busy")
     except Exception as error:  # any failure is this step's, reported with its reason
         return StepResult(name, "failed", reason=_reason(error))
 

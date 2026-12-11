@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from karmel.helper.protocol import Exit, Plan, StepResult
 from karmel.i18n import _
@@ -59,6 +59,8 @@ class Outcome:
     kind: OutcomeKind
     message: str = ""
     state: str = ""  # where the system stands after a failure
+    code: str = ""  # the helper's stable reason code for `message`, which the window translates (ui/reasons.py)
+    params: dict = field(default_factory=dict)
     space_freed: int = 0
     removed: tuple[str, ...] = ()
     steps: tuple[StepResult, ...] = ()  # the Cleanup Steps that followed a Removal
@@ -176,7 +178,9 @@ def _outcome(code: int, result: dict | None, detail: str) -> Outcome:
             files_trashed=tuple(p for p in result.get("files_trashed", []) if isinstance(p, str)),
             files_failed=_paths(result.get("files_failed", [])), stopped_after=_int(result.get("stopped_after")))
     if kind is not None and kind is not OutcomeKind.DONE and code != Exit.OK:
-        return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")))
+        return Outcome(kind, str(result.get("message", "")), state=str(result.get("state", "")),
+                       code=str(result.get("reason_code", "")),
+                       params={str(k): str(v) for k, v in p.items()} if isinstance(p := result.get("reason_params"), dict) else {})
     # No result line, or one that contradicts the exit code: say what is known, not a guess.
     return Outcome(OutcomeKind.FAILED, _("The helper stopped without a clear result. {detail}").format(
         detail=detail.strip()), state=_("The state of the software is unknown. Run Repair to check it."))

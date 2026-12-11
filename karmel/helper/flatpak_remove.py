@@ -10,6 +10,7 @@ that makes the change: still installed, no app uses it, nothing Protected, same 
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -22,6 +23,9 @@ from karmel.helper.space import free_space
 from karmel.helper.user_files import UnsafePath, check_leftover_path
 
 TEST_FLATPAK_VAR = "KARMEL_HELPER_TEST_FLATPAK"  # test mode only: a fake libflatpak's state file
+# Test mode only: the module (it lives in the tests tree, which only the test harness puts on sys.path)
+# whose `state_providers(state_file)` stands in for libflatpak. Test mode never runs as root (main.py).
+TEST_FLATPAK_MODULE_VAR = "KARMEL_HELPER_TEST_FLATPAK_MODULE"
 UNUSED_STEP = FLATPAK_STEPS[0]  # "unused_runtimes"
 SYSTEM_INSTALLATION = Path("/var/lib/flatpak")
 
@@ -56,7 +60,7 @@ def remove_flatpak(run: Run) -> Exit:
         return finish(channel, Exit.FAILED, "failed",
                        f"Karmel could not check this safely: {error}. Nothing was changed.")
     if verdict["status"] == "refused":
-        raise PlanRejected(verdict["message"])
+        raise PlanRejected(verdict["message"], verdict.get("code", ""), **verdict.get("params", {}))
     if verdict["status"] == "changed":
         return changed(channel, history)
     history.details.update(verdict["details"])  # what a Reinstall needs to put it back from the same remote
@@ -108,7 +112,8 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
     if sim.used_by:  # also libflatpak's own guard, but name the apps before anything is tried
         return {"status": "refused", "message": f"{item.name} is still used by {', '.join(sim.used_by)}."}
     if protected.check((item,), machine):
-        return {"status": "refused", "message": f"This would remove something the computer needs: {item.name}."}
+        return {"status": "refused", "message": f"This would remove something the computer needs: {item.name}.",
+                "code": "protected", "params": {"names": item.name}}
     if fingerprint(item, plan.mode, sim) != plan.fingerprint:
         return {"status": "changed", "message": CHANGED}
     if not remove:
@@ -141,15 +146,18 @@ def _unused_runtimes(backend: FlatpakBackend, per_user: bool, previewed, machine
         unused = backend.unused_now(per_user)
         items = [i for i in previewed if i.flatpak.ref in unused]
         if hits := protected.check(items, machine):
-            return StepResult(UNUSED_STEP, "skipped", reason=(
-                "It would remove something the computer needs: " + ", ".join(h.item.name for h in hits) + "."))
+            names = ", ".join(h.item.name for h in hits)
+            return StepResult(UNUSED_STEP, "skipped", reason=f"It would remove something the computer needs: {names}.",
+                              code="protected", params={"names": names})
         if not items:
             return StepResult(UNUSED_STEP, "done")
         refs = [i.flatpak.ref for i in items]
         free_before = free_space([measured])
         backend.uninstall(refs, per_user)
         if left := backend.still_installed(refs, per_user):
-            raise RuntimeError(f"Still there afterwards: {', '.join(sorted(left))}.")
+            names = ", ".join(sorted(left))
+            return StepResult(UNUSED_STEP, "failed", reason=f"Still there afterwards: {names}.",
+                              code="still_there", params={"names": names})
         return StepResult(UNUSED_STEP, "done", free_space([measured]) - free_before, cleaned=tuple(i.name for i in items))
     except Exception as error:  # any failure is this step's, reported with its reason
         return StepResult(UNUSED_STEP, "failed", reason=str(error))
@@ -165,9 +173,8 @@ def _libflatpak(per_user: bool, test_root: Path | None, environ: Mapping[str, st
         return load_installations(system=not per_user, user=per_user)
 
     if test_root and TEST_FLATPAK_VAR in environ:  # test mode never runs as root
-        from tests.support.fake_flatpak import state_providers
-
-        provide, transactions = state_providers(environ[TEST_FLATPAK_VAR])
+        fake = importlib.import_module(environ[TEST_FLATPAK_MODULE_VAR])
+        provide, transactions = fake.state_providers(environ[TEST_FLATPAK_VAR])
     return (lambda: [i for i in provide() if i.get_is_user() == per_user]), transactions
 
 

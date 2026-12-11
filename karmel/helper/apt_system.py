@@ -16,7 +16,7 @@ from pathlib import Path
 
 import apt
 import apt_pkg
-from apt.progress.base import InstallProgress
+from apt.progress.base import AcquireProgress, InstallProgress
 
 from karmel.backends.apt import AptBackend
 from karmel.backends.apt_repair import mark_fix, open_cache
@@ -24,6 +24,10 @@ from karmel.backends.apt_repair import mark_fix, open_cache
 APT_MARK = "/usr/bin/apt-mark"
 APT_GET = "/usr/bin/apt-get"
 DPKG = "/usr/bin/dpkg"
+
+
+class Cancelled(Exception):
+    """The download was stopped at the user's request; nothing was installed."""
 
 
 class LockBusy(Exception):
@@ -57,9 +61,10 @@ class AptSystem:
             raise
 
     def mark_manual(self, names: list[str]) -> None:
-        """Persist "Explicitly Installed". python-apt has no call that saves it without
-        a commit, so use apt-mark, with an argument list (no shell) and validated names."""
-        subprocess.run([APT_MARK, "manual", *names], check=True, capture_output=True,
+        """Persist "Explicitly Installed". python-apt's mark_auto only changes the cache in memory and
+        saves it only inside a commit of real package changes, so the CLI it is: apt-mark, with an
+        argument list (no shell), "--" so no name is an option, and names validated by the plan."""
+        subprocess.run([APT_MARK, "manual", "--", *names], check=True, capture_output=True,
                        timeout=120, stdin=subprocess.DEVNULL)
 
     def marked_for_removal(self, name: str, purge: bool) -> tuple[apt.Cache, set[str]]:
@@ -82,6 +87,33 @@ class AptSystem:
             if is_lock_error(error):
                 raise LockBusy(str(error)) from None
             raise
+
+    def fetch(self, cache: apt.Cache, progress: Callable[[int, int], None], cancelled: Callable[[], bool]) -> None:
+        """Download the marked packages; nothing on the system changes. Raises Cancelled, LockBusy, or
+        whatever the download failed with."""
+        try:
+            cache.fetch_archives(Download(progress, cancelled))
+        except apt.cache.FetchCancelledException:
+            raise Cancelled from None
+        except (apt_pkg.Error, apt.cache.LockFailedException) as error:
+            if is_lock_error(error):
+                raise LockBusy(str(error)) from None
+            raise
+
+    def commit_install(self, cache: apt.Cache, expected: set[str], progress: Callable[[int, int], None]) -> None:
+        """Install the packages marked in the cache (exactly `expected`)."""
+        try:
+            cache.commit(fetch_progress=Download(progress, lambda: False), install_progress=Progress(progress))
+        except (apt_pkg.Error, apt.cache.LockFailedException) as error:
+            if is_lock_error(error):
+                raise LockBusy(str(error)) from None
+            raise
+
+    def mark_auto(self, names: list[str]) -> None:
+        """Installed automatically. The CLI, for the reason mark_manual gives; names come from apt's own
+        resolver, and "--" keeps them arguments."""
+        subprocess.run([APT_MARK, "auto", "--", *names], check=True, capture_output=True,
+                       timeout=120, stdin=subprocess.DEVNULL)
 
     def configure_pending(self) -> None:
         """Repair, step one: `dpkg --configure -a` finishes what dpkg left half done."""
@@ -118,12 +150,21 @@ class AptSystem:
 
     def remove_unused(self, expected: set[str], progress: Callable[[int, int], None]) -> None:
         """Remove exactly these Unused Packages (keeping their configuration, like autoremove)."""
+        self._commit_removal(self.marked_exactly(expected, purge=False), progress)
+
+    def marked_exactly(self, names: set[str], purge: bool) -> apt.Cache:
+        """A fresh cache with exactly these packages marked for removal (purged, with `purge`).
+        NotStarted if apt would remove anything else."""
         real = str(self.root) == "/"
         cache = apt.Cache() if real else apt.Cache(rootdir=str(self.root), memonly=True)
-        for name in expected:
-            cache[name].mark_delete(auto_fix=False, purge=False)
-        if {p.name for p in cache.get_changes() if p.marked_delete} != expected:
+        for name in names:
+            cache[name].mark_delete(auto_fix=False, purge=purge)
+        if {p.name for p in cache.get_changes() if p.marked_delete} != names:
             raise NotStarted("The packages to remove changed while starting.")
+        return cache
+
+    @staticmethod
+    def _commit_removal(cache: apt.Cache, progress: Callable[[int, int], None]) -> None:
         try:
             cache.commit(install_progress=Progress(progress))
         except (apt_pkg.Error, apt.cache.LockFailedException) as error:
@@ -132,15 +173,28 @@ class AptSystem:
             raise
 
     def purge_config(self, names: list[str]) -> None:
-        """Purge the configuration of packages dpkg already removed. Names come from the
-        system's own database; "--" and an argument list (no shell) keep them arguments."""
-        subprocess.run([APT_GET, "-y", "purge", "--", *names], check=True, capture_output=True,
-                       timeout=600, stdin=subprocess.DEVNULL)
+        """Purge the configuration of packages dpkg already removed (python-apt's mark_delete with
+        purge works on them too), exactly these and nothing else."""
+        self._commit_removal(self.marked_exactly(set(names), purge=True), lambda done, total: None)
 
     def clean_cache(self) -> None:
-        """Delete the downloaded package files."""
+        """Delete the downloaded package files. The CLI: python-apt has no call for it."""
         subprocess.run([APT_GET, "clean"], check=True, capture_output=True,
                        timeout=600, stdin=subprocess.DEVNULL)
+
+
+class Download(AcquireProgress):
+    """Reports download progress as JSON-line events and stops when asked (its own class, so
+    python-apt's text progress never writes to the helper's stdout)."""
+
+    def __init__(self, progress: Callable[[int, int], None], cancelled: Callable[[], bool]):
+        super().__init__()
+        self._progress, self._cancelled = progress, cancelled
+
+    def pulse(self, owner) -> bool:
+        super().pulse(owner)
+        self._progress(int(self.current_bytes), int(self.total_bytes))
+        return not self._cancelled()
 
 
 class Progress(InstallProgress):
@@ -167,6 +221,29 @@ class FixtureSystem(AptSystem):
     def __init__(self, root: str | Path, behaviour: str = ""):
         super().__init__(root)
         self._behaviour = behaviour
+
+    def fetch(self, cache, progress, cancelled) -> None:
+        if self._behaviour == "download-fails":
+            raise RuntimeError("Failed to fetch the package: 404 Not Found")
+
+    def commit_install(self, cache, expected: set[str], progress) -> None:
+        """dpkg's status gains each package's stanza, as installed."""
+        if self._behaviour == "does-nothing":
+            return
+        path = self.root / "var/lib/dpkg/status"
+        kept = [s for s in stanzas(path) if _field(s, "Package") not in expected]  # a package left in the rc state
+        new = []
+        for name in sorted(expected):
+            record = str(cache[name].candidate.record)
+            new.append(record.replace(f"Package: {name}", f"Package: {name}\nStatus: install ok installed", 1))
+        path.write_text("".join(s.strip() + "\n\n" for s in [*kept, *new]))
+        progress(100, 100)
+
+    def mark_auto(self, names: list[str]) -> None:
+        path = self.root / "var/lib/apt/extended_states"
+        have = path.read_text() if path.exists() else ""
+        path.write_text(have + "".join(
+            f"Package: {n}\nArchitecture: amd64\nAuto-Installed: 1\n\n" for n in names if f"Package: {n}\n" not in have))
 
     def probe_lock(self) -> None:
         if (self.root / "LOCKED").exists():

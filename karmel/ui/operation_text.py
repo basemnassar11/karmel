@@ -9,6 +9,7 @@ from gi.repository import GLib
 from karmel.helper.protocol import StepResult
 from karmel.i18n import _
 from karmel.launcher import Outcome, OutcomeKind
+from karmel.ui.reasons import reason_text
 
 CANCEL_BLOCKED_REASON = _("Stopping now could leave software half-removed")
 
@@ -22,13 +23,23 @@ class ResultText:
     repair: bool = False  # offer to run Repair
 
 
-STEP_NAMES = {  # the helper's Cleanup Step names
+STEP_NAMES = {  # every step name the helper reports, in summaries and in the History
     "unused_packages": _("Unused packages"),
     "leftover_config": _("Leftover configuration"),
     "package_cache": _("Package cache"),
     "unused_runtimes": _("Unused runtimes"),
     "old_snap_revisions": _("Old versions of other snaps"),
     "left_behind": _("Left-behind entries"),
+    "launchers_and_icons": _("Remove launcher, autostart entry and icons"),
+    "refresh_caches": _("Refresh the desktop and icon caches"),
+    "keep": _("Keep unticked dependencies"),
+    "remove": _("Remove"),
+    "configure": _("Finish interrupted changes"),
+    "fix-broken": _("Fix broken dependencies"),
+    "user_data": _("Move Leftover User Data to the Trash"),
+    "install": _("Install"),
+    "mark_automatic": _("Mark dependencies as installed automatically"),
+    "restore_snapshot": _("Restore the backup of its data"),
 }
 
 
@@ -40,16 +51,17 @@ def freed_text(space_freed: int) -> str:
 
 
 def step_name(name: str) -> str:
-    return STEP_NAMES.get(name, name)
+    return STEP_NAMES.get(name) or name.replace("_", " ").replace("-", " ").capitalize()  # never the raw wire name
 
 
 def step_line(step: StepResult) -> str:
     """One Cleanup Step in the summary: what it cleaned and what that freed, or why it did not run."""
     label = step_name(step.name)
+    reason = reason_text(step.code, step.params, step.reason)
     if step.outcome == "skipped":
-        return _("{step}: skipped. {reason}").format(step=label, reason=step.reason)
+        return _("{step}: skipped. {reason}").format(step=label, reason=reason)
     if step.outcome == "failed":
-        return _("{step}: failed. {reason}").format(step=label, reason=step.reason)
+        return _("{step}: failed. {reason}").format(step=label, reason=reason)
     if not step.cleaned:
         return _("{step}: nothing to clean").format(step=label)
     # ponytail: a long list (a package cache) is counted, not listed.
@@ -108,7 +120,7 @@ def result_text(outcome: Outcome) -> ResultText:
         return ResultText(
             _("Another program is busy"),
             _("{reason} Nothing changed. Wait for it to finish, then try again.").format(
-                reason=outcome.message),
+                reason=reason_text(outcome.code, outcome.params, outcome.message)),
             retry=True)
     if kind is OutcomeKind.BROKEN:
         return ResultText(_("The package system needs repair"),
@@ -116,7 +128,7 @@ def result_text(outcome: Outcome) -> ResultText:
     if kind is OutcomeKind.REFUSED:
         return ResultText(
             _("Karmel could not remove this"),
-            _("{reason} Nothing changed.").format(reason=outcome.message))
+            _("{reason} Nothing changed.").format(reason=reason_text(outcome.code, outcome.params, outcome.message)))
     title = (_("The removal stopped part way") if kind is OutcomeKind.INTERRUPTED
              else _("The removal did not finish"))
     return ResultText(title, f"{outcome.message} {outcome.state}".strip(),

@@ -13,12 +13,14 @@ from karmel.backends.checksums import ChecksumCache, default_cache_path
 from karmel.core.inventory import Inventory
 from karmel.core.model import ChecksumCheck, InstalledItem, Source, TrustRating
 from karmel.i18n import _
+from karmel.preferences import Preferences
 from karmel.ui.background import BackgroundCall
 from karmel.ui.checksum_worker import ChecksumWorker
 from karmel.ui.details_text import details, sort_label
 from karmel.ui.row_text import TRUST_NOTE, describe, unavailable_notice
 from karmel.ui.cleanup_dialog import CleanupDialog
 from karmel.ui.history_dialog import HistoryDialog
+from karmel.ui.preferences_dialog import PreferencesDialog
 from karmel.ui.preview_dialog import PreviewDialog
 from karmel.ui.repair_dialog import RepairDialog
 from karmel.ui.scan_worker import ScanWorker
@@ -33,10 +35,11 @@ class ItemObject(GObject.Object):
 
 
 class MainWindow(Adw.ApplicationWindow):
-    def __init__(self, backends, verify_checksums: bool = True, **kwargs):
+    def __init__(self, backends, verify_checksums: bool = True, preferences: Preferences | None = None, **kwargs):
         super().__init__(title=_("Karmel"), default_width=720, default_height=640, **kwargs)
         self._backends = backends
         self._verify_checksums = verify_checksums
+        self._preferences = preferences
         self._by_source = {b.source: b for b in backends}
         self._worker: ScanWorker | None = None
         self._checker: ChecksumWorker | None = None
@@ -48,6 +51,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._show_system.connect("toggled", lambda _b: self._refresh())
         header = Adw.HeaderBar()
         header.pack_end(self._show_system)
+        if preferences is not None:
+            prefs_button = Gtk.Button(icon_name="preferences-system-symbolic", tooltip_text=_("Preferences"))
+            prefs_button.connect("clicked", lambda _b: PreferencesDialog(
+                preferences, on_changed=self._start_scan).present(self))
+            header.pack_end(prefs_button)
         history = Gtk.Button(label=_("History"))
         history.connect("clicked", lambda _b: HistoryDialog(on_reinstalled=self._start_scan).present(self))
         header.pack_start(history)

@@ -79,7 +79,8 @@ def main(argv: list[str], environ: Mapping[str, str] = os.environ) -> int:
     try:
         code = _run(argv, environ, channel)
     except PlanRejected as rejected:
-        code = finish(channel, Exit.REFUSED, "refused", str(rejected))
+        code = finish(channel, Exit.REFUSED, "refused", str(rejected),
+                      reason_code=rejected.code, reason_params=rejected.params)
     except Exception as error:  # a bug must still end with a result line and a safe code
         code = finish(channel, Exit.FAILED, "failed", f"The helper failed unexpectedly: {error}")
     return int(code)
@@ -163,7 +164,7 @@ def _remove(run: Run) -> Exit:
     except LockBusy:
         reason = "Another program is installing or removing software. Nothing was changed."
         history.finish("failed", reason)
-        return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason)
+        return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, reason_code="lock_busy")
     if problem := describe_problem(system.root):
         reason = "The package system is not in a state to change safely. Nothing was changed."
         history.finish("failed", f"{reason} {problem}")  # the state is part of the record
@@ -181,7 +182,7 @@ def _remove(run: Run) -> Exit:
     history.orphaned = sorted(i.name for i in sim.orphaned_dependencies)
     if hits := protected.check(removing, machine_facts(run)):
         names = ", ".join(h.item.name for h in hits)
-        raise PlanRejected(f"This would remove something the computer needs: {names}.")
+        raise PlanRejected(f"This would remove something the computer needs: {names}.", "protected", names=names)
     kept = sorted(i.name for i in sim.kept_dependencies)
     if kept != sorted(plan.mark_explicit) or \
             fingerprint(installed[name], plan.mode, sim) != plan.fingerprint:
@@ -206,7 +207,7 @@ def _remove(run: Run) -> Exit:
         reason = "Another program is installing or removing software."
         state = _state(system.root, backend, expected)
         history.finish("failed", f"{reason} {state}")
-        return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state)
+        return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state, reason_code="lock_busy")
     except Exception as error:
         code, status = (Exit.INTERRUPTED, "interrupted") if started and not isinstance(
             error, NotStarted) else (Exit.FAILED, "failed")

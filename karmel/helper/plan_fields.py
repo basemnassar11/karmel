@@ -42,7 +42,12 @@ REF_RE = re.compile(r"(app|runtime)/[A-Za-z0-9][A-Za-z0-9_.\-]{0,254}/[A-Za-z0-9
 
 
 class PlanRejected(Exception):
-    """The plan is not acceptable; the message is plain language for the user."""
+    """The plan is not acceptable; the message is plain English for the user and the log. A reason `code`
+    with its `params` (see ui/reasons.py) lets the window say it in the user's language."""
+
+    def __init__(self, message: str, code: str = "", **params: str):
+        super().__init__(message)
+        self.code, self.params = code, params
 
 
 SESSION_RE = re.compile(r"[A-Za-z0-9_.\-]+(:[A-Za-z0-9_.\-]+)*")

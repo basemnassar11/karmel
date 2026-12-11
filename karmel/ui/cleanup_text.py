@@ -10,6 +10,7 @@ from gi.repository import GLib
 from karmel.core.model import CleanupKind
 from karmel.core.system_cleanup import CleanupPreview
 from karmel.i18n import _
+from karmel.ui.reasons import reason_text
 from karmel.launcher import Outcome, OutcomeKind
 from karmel.ui.operation_text import ResultText, result_text, step_line
 from karmel.ui.preview_text import ConfirmText
@@ -55,7 +56,7 @@ def cleanup_result_text(outcome: Outcome) -> ResultText:
             _("Something changed since the preview, so nothing was cleaned up. Here is a fresh preview."),
             replan=True)
     if kind is OutcomeKind.REFUSED:
-        return ResultText(_("Karmel could not clean up"), _("{reason} Nothing changed.").format(reason=outcome.message))
+        return ResultText(_("Karmel could not clean up"), _("{reason} Nothing changed.").format(reason=reason_text(outcome.code, outcome.params, outcome.message)))
     if kind in (OutcomeKind.FAILED, OutcomeKind.INTERRUPTED, OutcomeKind.BROKEN):
         return ResultText(_("The cleanup did not finish"), f"{outcome.message} {outcome.state}".strip())
     return result_text(outcome)  # dismissed, not authorised, cancelled, another program busy: the same words

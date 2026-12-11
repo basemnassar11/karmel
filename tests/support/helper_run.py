@@ -48,6 +48,7 @@ def run_helper(
     environ = {"PATH": os.environ["PATH"]}
     if test_mode:
         environ["KARMEL_HELPER_TEST_ROOT"] = str(root)
+        environ["KARMEL_HELPER_TEST_FLATPAK_MODULE"] = "tests.support.fake_flatpak"  # the fake libflatpak, from the tests tree
     environ.update(env if env is not None else {})
     proc = subprocess.Popen(
         [sys.executable, "-m", "karmel.helper", *argv], cwd=REPO, env=environ,

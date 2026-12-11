@@ -23,12 +23,12 @@ def repair(run: Run) -> Exit:
     except LockBusy:
         reason = "Another program is installing or removing software. Nothing was changed."
         history.finish("failed", reason)
-        return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason)
+        return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, reason_code="lock_busy")
 
     sim = simulate_repair(system.root)  # the helper's own fresh look
     if hits := protected.check(sim.removals, machine_facts(run)):
         names = ", ".join(h.item.name for h in hits)
-        raise PlanRejected(f"This would remove something the computer needs: {names}.")
+        raise PlanRejected(f"This would remove something the computer needs: {names}.", "protected", names=names)
     if sim.unresolved:
         raise PlanRejected(f"The dependencies cannot be fixed automatically: {sim.unresolved}")
     if repair_fingerprint(sim) != plan.fingerprint:
@@ -52,7 +52,7 @@ def repair(run: Run) -> Exit:
             reason = "Another program is installing or removing software."
             state = _state(system)
             history.finish("failed", f"{reason} {state}")
-            return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state)
+            return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state, reason_code="lock_busy")
         except Exception as error:  # the next step may still fix it; the final check decides
             failures.append(str(error))
             step(channel, history, name, "failed")

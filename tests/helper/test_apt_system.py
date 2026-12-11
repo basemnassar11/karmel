@@ -36,3 +36,22 @@ def test_a_removal_whose_marks_differ_from_the_preview_does_not_start(root):
 ])
 def test_only_a_held_lock_counts_as_a_busy_lock(text, busy):
     assert is_lock_error(SystemError(text)) is busy
+
+
+def test_leftover_configuration_is_purged_through_python_apt_marking_exactly_those_packages(apt_root):
+    apt_root.add_installed("htop")
+    apt_root.add_removed_with_config("long-gone")
+    root = apt_root.build()
+
+    cache = AptSystem(root).marked_exactly({"long-gone"}, purge=True)
+
+    assert [(p.name, p.marked_delete) for p in cache.get_changes()] == [("long-gone", True)]
+
+
+def test_apt_mark_manual_gets_its_names_after_a_double_dash(monkeypatch):
+    calls = []
+    monkeypatch.setattr("karmel.helper.apt_system.subprocess.run", lambda argv, **kw: calls.append(argv))
+
+    AptSystem("/").mark_manual(["libkeep"])
+
+    assert calls == [["/usr/bin/apt-mark", "manual", "--", "libkeep"]]

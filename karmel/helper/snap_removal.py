@@ -65,7 +65,8 @@ def remove_snap(run: Run) -> Exit:
     if any(p == user.home / "snap" / name for p in user_data):  # ADR 0003: snapd handles it
         raise PlanRejected(f"~/snap/{name} is removed by snapd, not by Karmel.")
     if hits := protected.check((item,), machine_facts(run)):
-        raise PlanRejected(f"This would remove something the computer needs: {hits[0].item.name}.")
+        raise PlanRejected(f"This would remove something the computer needs: {hits[0].item.name}.",
+                           "protected", names=hits[0].item.name)
     if sim.used_by:
         raise PlanRejected(
             f"{name} is still used by {', '.join(sim.used_by)}, which would stop working.")
@@ -88,7 +89,7 @@ def remove_snap(run: Run) -> Exit:
             reason = "Another program is installing or removing software."
             state = _state(backend, name)
             history.finish("failed", f"{reason} {state}")
-            return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state)
+            return finish(channel, Exit.LOCK_BUSY, "lock_busy", reason, state=state, reason_code="lock_busy")
         return _failed(channel, history, backend, name, f"The removal did not finish: {error}", started)
     except (OSError, ValueError) as error:  # snapd stopped answering: the outcome is unknown
         return _failed(channel, history, backend, name, f"snapd stopped answering: {error}",
