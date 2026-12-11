@@ -2,24 +2,21 @@
 
 from __future__ import annotations
 
-import gzip
 import os
-import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import replace
-from pathlib import Path
 
 from gi.repository import GLib
 
 from karmel.backends.base import CancelledFn, ProgressFn, ScanCancelled, SourceBackend
 from karmel.core.model import (
-    FlatpakFacts, FlatpakKind, FlatpakPermissions, InstalledItem, RemovalMode,
+    FlatpakFacts, FlatpakKind, InstalledItem, RemovalMode,
     Simulation, Source,
 )
+from karmel.backends.flatpak_metadata import _override_files, _own_verified, _read_catalog, _read_metadata
 from karmel.core.reinstall import Offer
 from karmel.i18n import _
 
-VERIFIED_KEY = "flathub::verification::verified"
 
 
 class FlatpakFailed(Exception):
@@ -81,17 +78,20 @@ class FlatpakBackend(SourceBackend):
         work = [(inst, ref) for inst in self._installations()
                 for ref in inst.list_installed_refs()]
         catalogs = self._catalogs()
+        used = {id(inst): _used_by_apps(inst) for inst in self._installations()}
         items = []
         for done, (inst, ref) in enumerate(work):
             if cancelled and cancelled():
                 raise ScanCancelled
-            items.append(self._item(inst, ref, catalogs))
+            items.append(self._item(inst, ref, catalogs, used[id(inst)]))
             if progress:
                 progress(done + 1, len(work))
         return items
 
-    def _item(self, inst, ref, catalogs) -> InstalledItem:
-        perms, is_extension = _read_metadata(ref)
+    def _item(self, inst, ref, catalogs, used: set[str] = frozenset()) -> InstalledItem:
+        """`used`: the refs some installed app uses (a scan passes them, so a runtime or extension that
+        came as an app's dependency is not reported as Explicitly Installed)."""
+        perms, is_extension = _read_metadata(ref, _override_files(inst, ref))
         kind = (FlatpakKind.APP if ref.get_kind().value_nick == "app"
                 else FlatpakKind.EXTENSION if is_extension else FlatpakKind.RUNTIME)
         origin = ref.get_origin()
@@ -112,7 +112,8 @@ class FlatpakBackend(SourceBackend):
             remote_gpg_verify=gpg_verify,
             permissions=perms,
             end_of_life=ref.get_eol() or ref.get_eol_rebase(),
-            flathub_verified=None if catalogs is None else catalogs[key].get(ref.get_name()),
+            flathub_verified=None if catalogs is None else _own_verified(ref, catalogs[key]),
+            runtime_end_of_life=_runtime_eol(inst, ref),
             from_bundle=gpg_verify is not None and not url,
             commit=ref.get_commit() or "",
         )
@@ -121,7 +122,8 @@ class FlatpakBackend(SourceBackend):
             version=ref.get_appdata_version() or ref.get_branch(),
             source=Source.FLATPAK,
             installed_size=ref.get_installed_size(),
-            explicitly_installed=True,  # ponytail: libflatpak does not tell runtimes pulled in as dependencies
+            # libflatpak does not say how a runtime got here: one an app uses came with it.
+            explicitly_installed=kind is FlatpakKind.APP or ref.format_ref() not in used,
             flatpak=facts,
         )
 
@@ -331,60 +333,24 @@ def _new_transaction(inst):
     return Flatpak.Transaction.new_for_installation(inst)
 
 
-def _read_metadata(ref) -> tuple[FlatpakPermissions, bool]:
-    """Sandbox permissions and whether the ref extends another, from its metadata file.
-
-    ponytail: the ref's own metadata only; user and system overrides are not applied.
-    """
-    keyfile = GLib.KeyFile()
-    try:
-        keyfile.load_from_bytes(ref.load_metadata(), GLib.KeyFileFlags.NONE)
-    except GLib.Error:
-        return FlatpakPermissions(), False
-
-    def values(group: str, key: str) -> tuple[str, ...]:
-        try:
-            return tuple(keyfile.get_string_list(group, key))
-        except GLib.Error:
-            return ()
-
-    def bus(group: str) -> tuple[tuple[str, str], ...]:
-        try:
-            names = keyfile.get_keys(group)[0]
-        except GLib.Error:
-            return ()
-        return tuple((n, keyfile.get_string(group, n)) for n in names)
-
-    perms = FlatpakPermissions(
-        shared=values("Context", "shared"),
-        sockets=values("Context", "sockets"),
-        devices=values("Context", "devices"),
-        filesystems=values("Context", "filesystems"),
-        features=values("Context", "features"),
-        session_bus=bus("Session Bus Policy"),
-        system_bus=bus("System Bus Policy"),
-    )
-    return perms, keyfile.has_group("ExtensionOf")
+def _used_by_apps(inst) -> set[str]:
+    """Every installed runtime and extension some installed app uses, in one installation."""
+    installed = {r.format_ref(): r for r in inst.list_installed_refs()}
+    cache: dict = {}
+    used: set[str] = set()
+    for ref in installed.values():
+        if ref.get_kind().value_nick == "app":
+            used |= _uses(inst, ref, installed, cache) - {ref.format_ref()}
+    return used
 
 
-def _read_catalog(install_path: str | None, origin: str, arch: str) -> dict[str, bool]:
-    """App id -> Flathub verified flag, from the remote's local appstream catalog.
-
-    Empty when the catalog is not on disk (never fetched, or not a Flathub-style remote).
-    """
-    if not install_path:
-        return {}
-    catalog = Path(install_path) / "appstream" / origin / arch / "active" / "appstream.xml.gz"
-    if not catalog.is_file():
-        return {}
-    flags: dict[str, bool] = {}
-    with gzip.open(catalog) as f:
-        for _event, el in ET.iterparse(f):  # streamed: catalogs run to tens of MB
-            if el.tag != "component":
-                continue
-            app_id = (el.findtext("id") or "").removesuffix(".desktop")
-            for value in el.iterfind("custom/value"):
-                if value.get("key") == VERIFIED_KEY:
-                    flags[app_id] = (value.text or "").strip() == "true"
-            el.clear()
-    return flags
+def _runtime_eol(inst, ref) -> str | None:
+    """For an app: the end-of-life note of the installed runtime it runs on, if it has one."""
+    if ref.get_kind().value_nick != "app":
+        return None
+    wanted = _needs(ref)
+    for other in inst.list_installed_refs():
+        if other.get_kind().value_nick != "app" and other.format_ref() in wanted:
+            if reason := other.get_eol() or other.get_eol_rebase():
+                return reason
+    return None

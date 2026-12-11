@@ -80,6 +80,7 @@ class FlatpakFacts:
     flathub_verified: bool | None = None  # None: local metadata cannot tell
     from_bundle: bool = False  # its remote has no URL: installed from a .flatpak bundle file
     commit: str = ""  # the deployed OSTree commit, which tells two builds of one ref apart
+    runtime_end_of_life: str | None = None  # the same for the runtime an app runs on: no more security updates
 
     @property
     def installation_label(self) -> str:

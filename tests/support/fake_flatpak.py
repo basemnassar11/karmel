@@ -35,10 +35,12 @@ EXTENSION_METADATA = (
 
 class FakeRef:
     def __init__(self, kind="app", name="org.example.Notes", branch="stable", origin="flathub",
-                 size=1000, eol=None, eol_rebase=None, version="1.2", metadata=None, commit="commit-1"):
+                 size=1000, eol=None, eol_rebase=None, version="1.2", metadata=None, commit="commit-1",
+                 appdata=None):
         self._kind, self._name, self._branch, self._origin, self._commit = kind, name, branch, origin, commit
         self._size, self._eol, self._rebase, self._version = size, eol, eol_rebase, version
         self._metadata = APP_METADATA if metadata is None else metadata
+        self._appdata = appdata  # the app's own AppStream XML, as libflatpak's load_appdata gives it (gzipped)
 
     def get_kind(self): return SimpleNamespace(value_nick=self._kind)
     def get_name(self): return self._name
@@ -52,6 +54,12 @@ class FakeRef:
     def get_eol_rebase(self): return self._rebase
     def get_appdata_version(self): return self._version
     def load_metadata(self): return GLib.Bytes.new(self._metadata.encode())
+
+    def load_appdata(self):
+        if self._appdata is None:
+            raise GLib.Error("No appdata for this ref")
+        import gzip
+        return GLib.Bytes.new(gzip.compress(self._appdata.encode()))
     def format_ref(self): return f"{self._kind}/{self._name}/x86_64/{self._branch}"
 
     def spec(self) -> dict:
