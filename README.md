@@ -134,11 +134,9 @@ The `deb_install` scenario is the package's test: inside the VM it builds the .d
 
 ## Contributing
 
-Bug reports and ideas are welcome in [Issues](https://github.com/basemnassar11/karmel/issues). Please open an issue before starting a large change, so we can agree on it first.
+Please open an issue before starting a large change, so we can agree on it first.
 
 1. Run the app from a checkout with `python3 -m karmel` (dependencies come from Ubuntu packages, no virtualenv; see **Run** above).
 2. Run the tests with `python3 -m pytest`; real Removals are tested only in the VM scenarios above.
 3. Use the words in `GLOSSARY.md`; `AGENTS.md` describes the code layout and `docs/adr/` the decisions behind it.
-4. Every application change (`karmel/`, `data/`, `debian/`, `pyproject.toml`) ships as a new release; `docs/agents/packaging.md` says how.
-
-Security problems: see `SECURITY.md`. Karmel is licensed under the GPL, version 3 or later (`LICENSE`).
+4. Every application change ships as a new release; `docs/agents/packaging.md` says how.
