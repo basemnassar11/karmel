@@ -5,8 +5,5 @@
 *-lock.yaml     linguist-generated
 go.sum          linguist-generated
 
-# Skills installed from upstream (see skills-lock.json), not authored here.
-.agents/skills/** linguist-vendored
-
 # The GPL-3.0 text, verbatim (over the token limit, never split).
 LICENSE         linguist-vendored

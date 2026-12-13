@@ -7,3 +7,10 @@ debian/.debhelper/
 debian/files
 debian/*.substvars
 debian/debhelper-build-stamp
+
+# Agent skills installed from upstream (mattpocock/skills, pbakaus/impeccable), not authored here,
+# and personal agent notes. Reinstall the skills with the skills CLI from skills-lock.json.
+.agents/
+.claude/skills/
+skills-lock.json
+.commandcode/

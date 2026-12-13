@@ -1,1 +1,0 @@
-- Answers open design questions with "all recommended" — wants the agent to pick and proceed with its own recommended defaults rather than asking back, but also says "don't start": hold off on writing implementation code until explicitly told to begin. Confidence: 0.75

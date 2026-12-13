@@ -12,8 +12,8 @@ case "$bump" in
   *) echo "usage: scripts/release.sh [patch|minor|major|X.Y.Z] [summary]" >&2; exit 2 ;;
 esac
 
-if [[ -n "$(git status --porcelain -- . ':(exclude).commandcode')" ]]; then
-  echo "release: the working tree is not clean (ignoring .commandcode)." >&2
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "release: the working tree is not clean." >&2
   git status --short >&2
   exit 1
 fi
