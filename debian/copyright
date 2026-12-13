@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: karmel
-Source: https://github.com/basemnassar11/ubuntu-pm-karmel
+Source: https://github.com/basemnassar11/karmel
 
 Files: *
 Copyright: 2026 Basem Nassar

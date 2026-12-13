@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues on `basemnassar11/ubuntu-pm-karmel` (via `gh`). See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues on `basemnassar11/karmel` (via `gh`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

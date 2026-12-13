@@ -4,15 +4,15 @@ A desktop app that lists all software installed on an Ubuntu machine, rates how 
 
 Karmel is licensed GPL-3.0-or-later. It supports Ubuntu 24.04 and 26.04 (see `docs/adr/0002-minimum-release-24-04.md`).
 
-**Status: early (0.3).** Karmel is tested on Ubuntu 24.04 and 26.04, in disposable VMs before every release, but it removes software as root, so try it on a non-critical machine first. Feedback and bug reports are welcome in [Issues](https://github.com/basemnassar11/ubuntu-pm-karmel/issues); report security problems privately as `SECURITY.md` describes.
+**Status: early (0.3).** Karmel is tested on Ubuntu 24.04 and 26.04, in disposable VMs before every release, but it removes software as root, so try it on a non-critical machine first. Feedback and bug reports are welcome in [Issues](https://github.com/basemnassar11/karmel/issues); report security problems privately as `SECURITY.md` describes.
 
 ## Install
 
 ### From GitHub Releases (recommended)
 
-Every application change publishes a new versioned `.deb` package on [GitHub Releases](https://github.com/basemnassar11/ubuntu-pm-karmel/releases/latest).
+Every application change publishes a new versioned `.deb` package on [GitHub Releases](https://github.com/basemnassar11/karmel/releases/latest).
 
-1. Open the [latest release](https://github.com/basemnassar11/ubuntu-pm-karmel/releases/latest) and download `karmel_<version>_all.deb` (and optionally `SHA256SUMS`).
+1. Open the [latest release](https://github.com/basemnassar11/karmel/releases/latest) and download `karmel_<version>_all.deb` (and optionally `SHA256SUMS`).
 2. *(Optional)* Verify the checksum:
 
 ```bash
@@ -30,7 +30,7 @@ To upgrade later, download the newer `.deb` from GitHub Releases and run `sudo a
 If you use the GitHub CLI (`gh`), you can download and install the latest release directly:
 
 ```bash
-gh release download --repo basemnassar11/ubuntu-pm-karmel --pattern 'karmel_*_all.deb'
+gh release download --repo basemnassar11/karmel --pattern 'karmel_*_all.deb'
 sudo apt install ./karmel_*_all.deb
 ```
 
@@ -134,7 +134,7 @@ The `deb_install` scenario is the package's test: inside the VM it builds the .d
 
 ## Contributing
 
-Bug reports and ideas are welcome in [Issues](https://github.com/basemnassar11/ubuntu-pm-karmel/issues). Please open an issue before starting a large change, so we can agree on it first.
+Bug reports and ideas are welcome in [Issues](https://github.com/basemnassar11/karmel/issues). Please open an issue before starting a large change, so we can agree on it first.
 
 1. Run the app from a checkout with `python3 -m karmel` (dependencies come from Ubuntu packages, no virtualenv; see **Run** above).
 2. Run the tests with `python3 -m pytest`; real Removals are tested only in the VM scenarios above.

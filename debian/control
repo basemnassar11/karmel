@@ -5,7 +5,7 @@ Maintainer: Basem Nassar <basemnassar11@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13)
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
-Homepage: https://github.com/basemnassar11/ubuntu-pm-karmel
+Homepage: https://github.com/basemnassar11/karmel
 
 Package: karmel
 Architecture: all

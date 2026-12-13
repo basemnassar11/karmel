@@ -4,7 +4,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
 <policyconfig>
   <vendor>Karmel</vendor>
-  <vendor_url>https://github.com/basemnassar11/ubuntu-pm-karmel</vendor_url>
+  <vendor_url>https://github.com/basemnassar11/karmel</vendor_url>
   <icon_name>io.github.basemnassar11.Karmel</icon_name>
 
   <action id="io.github.basemnassar11.Karmel.remove">
