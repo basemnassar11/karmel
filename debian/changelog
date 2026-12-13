@@ -1,3 +1,9 @@
+karmel (0.3.3) noble; urgency=medium
+
+  * Open source: GPL-3.0 licence, security policy, repository renamed to basemnassar11/karmel
+
+ -- Basem Nassar <basemnassar11@users.noreply.github.com>  Sun, 13 Dec 2026 07:10:08 +0000
+
 karmel (0.3.2) noble; urgency=medium
 
   * Apply retrospective improvements
