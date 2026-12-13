@@ -4,7 +4,15 @@ A desktop app that lists all software installed on an Ubuntu machine, rates how 
 
 Karmel is licensed GPL-3.0-or-later. It supports Ubuntu 24.04 and 26.04 (see `docs/adr/0002-minimum-release-24-04.md`).
 
-**Status: early (0.3).** Karmel is tested on Ubuntu 24.04 and 26.04, in disposable VMs before every release, but it removes software as root, so try it on a non-critical machine first. Feedback and bug reports are welcome in [Issues](https://github.com/basemnassar11/karmel/issues); report security problems privately as `SECURITY.md` describes.
+**Status: early (0.3).** Karmel targets Ubuntu 24.04 and 26.04 and has over 1,100 automated tests, but it removes software as root, so try it on a non-critical machine first. Feedback and bug reports are welcome in [Issues](https://github.com/basemnassar11/karmel/issues); report security problems privately as `SECURITY.md` describes.
+
+## Screenshots
+
+![The list of installed software with a Trust Rating on every item, and the Details pane showing the Evidence for one item](docs/screenshots/list.png)
+
+![The Removal Preview for Inkscape: the packages removed along with it, the space freed and the Remove button](docs/screenshots/removal-preview.png)
+
+![The History: every Removal with its outcome, and Reinstall for the ones that can be reinstalled](docs/screenshots/history.png)
 
 ## Install
 
