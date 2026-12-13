@@ -4,6 +4,8 @@ A desktop app that lists all software installed on an Ubuntu machine, rates how 
 
 Karmel is licensed GPL-3.0-or-later. It supports Ubuntu 24.04 and 26.04 (see `docs/adr/0002-minimum-release-24-04.md`).
 
+**Status: early (0.3).** Karmel is tested on Ubuntu 24.04 and 26.04, in disposable VMs before every release, but it removes software as root, so try it on a non-critical machine first. Feedback and bug reports are welcome in [Issues](https://github.com/basemnassar11/ubuntu-pm-karmel/issues); report security problems privately as `SECURITY.md` describes.
+
 ## Install
 
 ### From GitHub Releases (recommended)
@@ -129,3 +131,14 @@ The script creates the VM, installs Karmel's helper and polkit policy in it (as 
 The `deb_install` scenario is the package's test: inside the VM it builds the .deb, installs it with apt (so the dependencies come from the archive), checks root ownership, that polkit's `exec.path` is the installed helper, that `karmel --smoke-test` shows the window under a virtual display, and that a real Removal works through the installed helper; then it purges the package and puts the dev install back for the other scenarios. Run it on both releases: `scripts/vm-test.sh deb_install` and `scripts/vm-test.sh --release 26.04 deb_install`.
 
 **Adding a scenario:** add a bash script to `tests/vm/scenarios/` that `source`s `../lib.sh` and checks the system state afterwards (`assert_installed`, `assert_absent`, `fail`). It runs inside the VM as root; see `apt_removal_orphan.sh`. Scenarios share the VM, so use package names of your own and clean up after yourself.
+
+## Contributing
+
+Bug reports and ideas are welcome in [Issues](https://github.com/basemnassar11/ubuntu-pm-karmel/issues). Please open an issue before starting a large change, so we can agree on it first.
+
+1. Run the app from a checkout with `python3 -m karmel` (dependencies come from Ubuntu packages, no virtualenv; see **Run** above).
+2. Run the tests with `python3 -m pytest`; real Removals are tested only in the VM scenarios above.
+3. Use the words in `GLOSSARY.md`; `AGENTS.md` describes the code layout and `docs/adr/` the decisions behind it.
+4. Every application change (`karmel/`, `data/`, `debian/`, `pyproject.toml`) ships as a new release; `docs/agents/packaging.md` says how.
+
+Security problems: see `SECURITY.md`. Karmel is licensed under the GPL, version 3 or later (`LICENSE`).

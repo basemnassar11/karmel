@@ -111,3 +111,9 @@ def test_the_trust_rating_page_has_one_row_per_rule_with_its_level():
                       (REPO / "docs/trust-rating.md").read_text(), re.M)
     names = {0: "Risky", 1: "Unverified", 2: "Likely safe", 3: "Trusted"}
     assert rows == [names[int(r.highest_level)] for r in RULES]
+
+
+def test_the_repository_ships_the_gpl_3_licence_text():
+    text = (REPO / "LICENSE").read_text()
+    assert text.lstrip().startswith("GNU GENERAL PUBLIC LICENSE")
+    assert "Version 3, 29 June 2007" in text
