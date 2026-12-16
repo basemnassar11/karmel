@@ -8,8 +8,9 @@ debian/files
 debian/*.substvars
 debian/debhelper-build-stamp
 
-# Agent skills installed from upstream (mattpocock/skills, pbakaus/impeccable), not authored here,
-# and personal agent notes. feature-scout is authored here and tracked.
+# Skills live in .agents/skills/<name>/; .claude/skills/<name> is a symlink to it.
+# Upstream skills (mattpocock/skills, pbakaus/impeccable) and personal agent notes stay ignored.
+# To track a skill authored here, re-include both paths, as feature-scout does.
 .agents/*
 !.agents/skills/
 .agents/skills/*
