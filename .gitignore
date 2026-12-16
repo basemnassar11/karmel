@@ -9,8 +9,12 @@ debian/*.substvars
 debian/debhelper-build-stamp
 
 # Agent skills installed from upstream (mattpocock/skills, pbakaus/impeccable), not authored here,
-# and personal agent notes.
-.agents/
-.claude/skills/
+# and personal agent notes. feature-scout is authored here and tracked.
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/feature-scout/
+.claude/skills/*
+!.claude/skills/feature-scout
 skills-lock.json
 .commandcode/
