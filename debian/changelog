@@ -1,3 +1,9 @@
+karmel (0.4.1) noble; urgency=medium
+
+  * Fix Ubuntu 24.04 compatibility and run the polkit check in CI
+
+ -- Basem Nassar <basemnassar11@users.noreply.github.com>  Wed, 16 Dec 2026 09:19:52 +0000
+
 karmel (0.4.0) noble; urgency=medium
 
   * Show Flatpak AppStream Details in inventory, History and Reinstall
