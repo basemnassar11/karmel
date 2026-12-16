@@ -1,3 +1,9 @@
+karmel (0.4.2) noble; urgency=medium
+
+  * Discover AppImages recursively in AppImage Folders
+
+ -- Basem Nassar <basemnassar11@users.noreply.github.com>  Wed, 16 Dec 2026 09:41:46 +0000
+
 karmel (0.4.1) noble; urgency=medium
 
   * Fix Ubuntu 24.04 compatibility and run the polkit check in CI
