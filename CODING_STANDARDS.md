@@ -12,7 +12,7 @@ This file is read during review, not implementation. `AGENTS.md` is the implemen
 - **Boundaries.** The derivation is pure: no I/O, no privilege work, no History. Leftover User Data, Left-behind Entries, lock/health checks, user-data path checks and the per-user child stay in the window/helper adapters.
 - **Execution order.** APT, Snap (content consumers first), Flatpak system then user (apps before runtimes), files; fail-fast; Cleanup Steps never change the Removal's `done`. `facts.execution` is the order.
 - **Tests at public seams.** The derivation with hand-built `SourceReads`; the window `plan_removal`; the helper process `run_helper`; no root and no real system. Do not test internals or add a second seam.
-- **Release.** Every application change (`karmel/`, `data/`, `debian/`, `pyproject.toml`) bumps, tags and publishes the `.deb` per `docs/agents/packaging.md`; docs, CI and tests do not. The full suite is `python3 -m pytest`; `ruff check` is the lint.
+- **Release.** Review feature commits before release, so do not flag them for lacking a version bump, tag or `.deb`. After review fixes are committed, every application change (`karmel/`, `data/`, `debian/`, `pyproject.toml`) bumps, tags and publishes the `.deb` per `docs/agents/packaging.md`; docs, CI and tests do not. The full suite is `python3 -m pytest`; `ruff check` is the lint.
 
 ## Review method
 

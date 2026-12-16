@@ -42,6 +42,6 @@ Karmel is a Python 3 package, `karmel/`, in three layers plus a privileged helpe
 - `karmel/history.py`, `karmel/core/reinstall.py` and the Reinstall dialogs. See `docs/agents/history-reinstall.md`.
 - `karmel/i18n.py`: `from karmel.i18n import _`; wrap every UI string. Use start/end alignment and margins, never left/right (RTL). See `docs/agents/layers.md`.
 
-Run the app with `python3 -m karmel`. Run the tests with `python3 -m pytest` (config in `pyproject.toml`); the seams, fixtures and VM scenarios are in `docs/agents/testing.md`.
+Run the app with `python3 -m karmel`. Run the tests with `python3 -m pytest` (config in `pyproject.toml`; the full suite takes about 3 minutes, so allow a 300-second timeout); the seams, fixtures and VM scenarios are in `docs/agents/testing.md`.
 
 Keep every file under about 20 KB (the pre-commit hook rejects larger ones); split at natural seams.

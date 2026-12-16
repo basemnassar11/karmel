@@ -38,7 +38,14 @@ if gh workflow run release.yml --ref main -f bump=auto >/dev/null 2>&1; then
     [[ -n "$run_id" ]] && break
     sleep 2
   done
-  if [[ -n "$run_id" ]] && gh run watch "$run_id" --interval 10 --exit-status; then
+  watch_release() {
+    if [[ -t 1 ]]; then
+      gh run watch "$run_id" --interval 10 --exit-status
+    else
+      gh run watch "$run_id" --interval 10 --exit-status >/dev/null
+    fi
+  }
+  if [[ -n "$run_id" ]] && watch_release; then
     if gh release view "v$version" >/dev/null 2>&1; then
       published=true
     fi
