@@ -167,7 +167,8 @@ def test_discovery_order_is_deterministic(fs):
 
 
 def test_cancellation_is_checked_during_nested_traversal(fs):
-    fs.directory("~/Applications/one/two/three/four")
+    depth = 20
+    fs.directory(f"~/Applications/{'/'.join(['d'] * depth)}")
     calls = 0
 
     def cancelled():

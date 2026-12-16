@@ -50,29 +50,24 @@ class AppImageBackend(SourceBackend):
         folders = [self._home / f for f in DEFAULT_FOLDERS] + [Path(f) for f in self._extra_folders()]
         items, seen, visited_dirs = [], set(), set()
         for done, folder in enumerate(folders):
-            if cancelled and cancelled():
-                raise ScanCancelled
-            canonical_folder = _canonical(folder)
-            if canonical_folder not in visited_dirs:
-                visited_dirs.add(canonical_folder)
-                for path, st in _regular_files(folder, visited_dirs, cancelled):
-                    if cancelled and cancelled():
-                        raise ScanCancelled
-                    canonical_path = _canonical(path)
-                    if canonical_path in seen or not is_appimage(path):
-                        continue
-                    seen.add(canonical_path)
-                    items.append(
-                        InstalledItem(
-                            name=item_name(path),
-                            version="",
-                            source=Source.APPIMAGE,
-                            installed_size=st.st_size,
-                            explicitly_installed=True,
-                            file_facts=read_file_facts(path, st),
-                            privileges=started_by(self._root, self._home, str(path)),
-                        )
+            _check_cancelled(cancelled)
+            for path, st in _walk_files(folder, visited_dirs, cancelled):
+                _check_cancelled(cancelled)
+                canonical_path = _canonical(path)
+                if canonical_path in seen or not is_appimage(path):
+                    continue
+                seen.add(canonical_path)
+                items.append(
+                    InstalledItem(
+                        name=item_name(path),
+                        version="",
+                        source=Source.APPIMAGE,
+                        installed_size=st.st_size,
+                        explicitly_installed=True,
+                        file_facts=read_file_facts(path, st),
+                        privileges=started_by(self._root, self._home, str(path)),
                     )
+                )
             if progress:
                 progress(done + 1, len(folders))
         return items
@@ -87,6 +82,11 @@ class AppImageBackend(SourceBackend):
         raise NotImplementedError("AppImage execution arrives with the Removal ticket")
 
 
+def _check_cancelled(cancelled: CancelledFn | None) -> None:
+    if cancelled and cancelled():
+        raise ScanCancelled
+
+
 def _canonical(path: Path) -> Path:
     try:
         return path.resolve()
@@ -94,14 +94,17 @@ def _canonical(path: Path) -> Path:
         return path.absolute()
 
 
-def _regular_files(
+def _walk_files(
     folder: Path, visited_dirs: set[Path], cancelled: CancelledFn | None = None
 ) -> Iterator[tuple[Path, os.stat_result]]:
     """Walk real subfolders of `folder`; a configured root may itself be a symlink."""
+    canonical_folder = _canonical(folder)
+    if canonical_folder in visited_dirs:
+        return
+    visited_dirs.add(canonical_folder)
     stack: list[tuple[Path, os.stat_result | None]] = [(folder, None)]
     while stack:
-        if cancelled and cancelled():
-            raise ScanCancelled
+        _check_cancelled(cancelled)
         path, st = stack.pop()
         if st is not None:
             yield path, st
@@ -112,8 +115,7 @@ def _regular_files(
         except OSError:
             continue
         for entry in reversed(entries):
-            if cancelled and cancelled():
-                raise ScanCancelled
+            _check_cancelled(cancelled)
             try:
                 if entry.is_symlink():
                     continue
