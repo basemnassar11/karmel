@@ -214,6 +214,11 @@ class InstalledItem:
     launcher_ids: tuple[str, ...] = ()  # .desktop file names without ".desktop"
     wm_classes: tuple[str, ...] = ()  # StartupWMClass values
 
+    @property
+    def display_label(self) -> str:
+        """The name shown to the user: the AppStream Details name, or name when absent."""
+        return self.display_name or self.name
+
 
 def item_identity(item: InstalledItem) -> ItemIdentity:
     """One identity for an Installed Item: its Source, its Source's own key, and its installation."""

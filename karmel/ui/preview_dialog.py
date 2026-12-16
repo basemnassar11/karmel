@@ -220,7 +220,7 @@ class PreviewDialog(Adw.Dialog):
         group = Adw.PreferencesGroup(title=GLib.markup_escape_text(SELECTED_HEADING))
         for item in items:
             group.add(plain_action_row(
-                item.display_name or item.name,
+                item.display_label,
                 f"{item.source.label} · {format_size(item.installed_size)}", title_lines=0,
             ))
         self._groups.add(group)
@@ -273,7 +273,7 @@ class PreviewDialog(Adw.Dialog):
             return
         group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
         for item, ticked in rows:
-            label = item.display_name or item.name
+            label = item.display_label
             row = plain_action_row(label, format_size(item.installed_size), title_lines=0)
             if tickable:
                 check = Gtk.CheckButton(active=ticked, valign=Gtk.Align.CENTER)

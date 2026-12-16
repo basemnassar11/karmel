@@ -8,6 +8,7 @@ No GUI, no root, no I/O beyond the backend.
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -76,7 +77,9 @@ def recorded_name(entry: HistoryEntry) -> str:
     if entry.source != "flatpak" or not isinstance(entry.details, dict):
         return ""
     raw = entry.details.get("name")
-    return raw.strip() if isinstance(raw, str) else ""
+    if not isinstance(raw, str) or any(unicodedata.category(ch).startswith("C") for ch in raw):
+        return ""
+    return raw.strip()
 
 
 def _flatpak_app_id(item: str) -> str:

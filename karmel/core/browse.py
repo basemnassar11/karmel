@@ -58,7 +58,7 @@ def browse(items: Iterable[InstalledItem], view: View) -> list[InstalledItem]:
         and all(w in _search_fold(f"{i.name} {i.display_name} {i.description}") for w in words)
     ]
     keys = {
-        SortKey.NAME: lambda i: (i.display_name or i.name).casefold(),
+        SortKey.NAME: lambda i: i.display_label.casefold(),
         SortKey.SIZE: lambda i: i.installed_size,
         SortKey.DATE: lambda i: _utc(i.installed_date),
     }

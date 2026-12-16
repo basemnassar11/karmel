@@ -93,6 +93,18 @@ def previewed_apt_sets(
     }
 
 
+def flatpak_details(item: InstalledItem) -> dict:
+    """The History details for a Flatpak Removal: what a Reinstall needs, plus its AppStream name."""
+    assert item.flatpak is not None
+    details = {
+        "version": item.version, "build": item.flatpak.commit,
+        "origin": item.flatpak.origin, "per_user": item.flatpak.per_user,
+    }
+    if item.display_name:
+        details["name"] = item.display_name
+    return details
+
+
 @dataclass(frozen=True)
 class RemovalFacts:
     """The complete simulated result of a Removal: the Preview and the helper's execution
@@ -185,16 +197,10 @@ class RemovalFacts:
                 })
             elif item.source is Source.FLATPAK and item.flatpak:
                 app_id = item.flatpak.ref.split("/")[1]
-                facts = {
-                    "version": item.version, "build": item.flatpak.commit,
-                    "origin": item.flatpak.origin, "per_user": item.flatpak.per_user,
-                }
-                if item.display_name:
-                    facts["name"] = item.display_name
                 details.append({
                     "item": item.flatpak.ref, "source": "flatpak",
                     "names": sorted({item.name, app_id}),
-                    "details": facts,
+                    "details": flatpak_details(item),
                 })
             else:
                 path = item_identity(item).key

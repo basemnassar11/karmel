@@ -79,7 +79,10 @@ def test_display_name_prefers_a_recorded_appstream_name_and_falls_back_to_the_ap
     record = entry("flatpak", ref, name="Calculator")
 
     assert display_name(record) == "Calculator"
-    for details in ({}, {"name": ""}, {"name": "   "}, {"name": 7}, {"name": ["x"]}):
+    for details in (
+        {}, {"name": ""}, {"name": "   "}, {"name": 7}, {"name": ["x"]},
+        {"name": "Calculator\nSpoofed"}, {"name": "\nCalculator"}, {"name": "Calculator\x00"},
+    ):
         assert display_name(replace(record, details=details)) == "org.gnome.Calculator"
 
 

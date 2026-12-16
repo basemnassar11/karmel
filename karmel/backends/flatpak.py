@@ -109,6 +109,7 @@ class FlatpakBackend(SourceBackend):
             catalogs[key] = _read_catalog(*key)
         appstream = _own_appstream(ref, None if catalogs is None else catalogs[key])
         installed_date, icon = _deployment_details(ref)
+        show_appstream = kind is FlatpakKind.APP  # runtimes and extensions keep their app IDs
         facts = FlatpakFacts(
             ref=ref.format_ref(),
             kind=kind,
@@ -130,8 +131,8 @@ class FlatpakBackend(SourceBackend):
             installed_size=ref.get_installed_size(),
             # libflatpak does not say how a runtime got here: one an app uses came with it.
             explicitly_installed=kind is FlatpakKind.APP or ref.format_ref() not in used,
-            description=appstream.summary,
-            display_name=appstream.name,
+            description=appstream.summary if show_appstream else "",
+            display_name=appstream.name if show_appstream else "",
             installed_date=installed_date,
             icon=icon,
             flatpak=facts,

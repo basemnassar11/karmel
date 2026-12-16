@@ -63,7 +63,8 @@ class HistoryDialog(Adw.Dialog):
                 row.add_row(sub_row)
             if text.reinstallable:
                 button = Gtk.Button(label=_("Reinstall…"), valign=Gtk.Align.CENTER)
-                set_accessible_label(button, _("Reinstall {name}").format(name=display_name(entry)))
+                set_accessible_label(
+                    button, _("Reinstall {name}").format(name=display_name(entry) or _("Unknown item")))
                 button.connect("clicked", self._reinstall, entry)
                 row.add_suffix(button)
             group.add(row)

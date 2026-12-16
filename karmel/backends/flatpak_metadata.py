@@ -5,6 +5,7 @@ own AppStream data, then the remote's local catalog)."""
 from __future__ import annotations
 
 import gzip
+import stat
 import xml.etree.ElementTree as ET
 import zlib
 from dataclasses import dataclass
@@ -58,8 +59,10 @@ def _component_for(root, app_id: str):
 
 def _untranslated_text(component, tag: str) -> str:
     for child in component.findall(tag):
-        if child.get(_XML_LANG) is None and child.get("xml:lang") is None:
-            return (child.text or "").strip()
+        if child.get(_XML_LANG) is not None:
+            continue
+        if text := (child.text or "").strip():
+            return text
     return ""
 
 
@@ -88,8 +91,11 @@ def _deployment_details(ref) -> tuple[datetime | None, str]:
     icons = deploy / "files/share/app-info/icons/flatpak"
     for size in ("128x128", "64x64"):
         icon = icons / size / f"{ref.get_name()}.png"
-        if icon.is_file():
-            return installed_date, str(icon)
+        try:
+            if stat.S_ISREG(icon.lstat().st_mode):
+                return installed_date, str(icon)
+        except OSError:
+            continue
     return installed_date, ""
 
 

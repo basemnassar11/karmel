@@ -17,6 +17,7 @@ from pathlib import Path
 from karmel.backends.flatpak import FlatpakBackend, PreviewChanged, load_installations
 from karmel.core import protected
 from karmel.core.fingerprint import fingerprint
+from karmel.core.removal import flatpak_details
 from karmel.helper.ops import CHANGED, Run, TRASH_NOTE, UserSide, cancelled, changed, end, finish, machine_facts, run_left_behind, step, trash_user_data
 from karmel.helper.privdrop import run_as_user
 from karmel.helper.protocol import FLATPAK_STEPS, LEFT_BEHIND_STEP, Exit, Plan, PlanRejected, StepResult
@@ -116,13 +117,7 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
     if fingerprint(item, plan.mode, sim) != plan.fingerprint:
         return {"status": "changed", "message": CHANGED}
     if not remove:
-        details = {
-            "version": item.version, "build": item.flatpak.commit, "origin": item.flatpak.origin,
-            "per_user": item.flatpak.per_user,
-        }
-        if item.display_name:
-            details["name"] = item.display_name
-        return {"status": "ok", "details": details}
+        return {"status": "ok", "details": flatpak_details(item)}
 
     free_before = free_space([measured])
     message = ""

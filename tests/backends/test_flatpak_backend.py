@@ -270,13 +270,26 @@ def test_appstream_uses_the_component_whose_id_matches_the_app():
 def test_appstream_reads_direct_untranslated_children_only():
     xml = ('<component type="desktop-application"><id>a.Calc.desktop</id>'
            '<developer><name>Wrong Developer</name></developer>'
-           '<name xml:lang="de">Rechner</name><name>Calculator</name>'
-           '<summary xml:lang="de">Rechnen</summary><summary>Do maths</summary></component>')
+           '<name xml:lang="de">Rechner</name><name/><name>Calculator</name>'
+           '<summary xml:lang="de">Rechnen</summary><summary/><summary>Do maths</summary></component>')
     inst = FakeInstallation([FakeRef(name="a.Calc", appdata=xml)], {"flathub": FakeRemote()})
 
     (item,) = backend(inst).list_items()
 
     assert (item.display_name, item.description) == ("Calculator", "Do maths")
+
+
+def test_runtimes_and_extensions_keep_their_app_ids_even_with_appstream_metadata():
+    runtime = FakeRef(kind="runtime", name="org.freedesktop.Platform", metadata=RUNTIME_METADATA,
+                      appdata=appdata("org.freedesktop.Platform", "Platform", "Runtime summary"))
+    extension = FakeRef(kind="runtime", name="org.gnome.Platform.GL", metadata=EXTENSION_METADATA,
+                        appdata=appdata("org.gnome.Platform.GL", "GL", "Extension summary"))
+    inst = FakeInstallation([runtime, extension], {"flathub": FakeRemote()})
+
+    items = by_name(backend(inst).list_items())
+
+    for app_id in ("org.freedesktop.Platform", "org.gnome.Platform.GL"):
+        assert (items[app_id].display_name, items[app_id].description) == ("", "")
 
 
 def test_localized_only_or_nested_appstream_names_fall_back_to_the_app_id():
@@ -383,6 +396,11 @@ def test_local_appstream_icon_prefers_128_then_64_and_skips_non_files(tmp_path):
     assert item.icon == str(icons / "64x64/a.App.png")
 
     (icons / "128x128/a.App.png").rmdir()
+    os.symlink(icons / "64x64/a.App.png", icons / "128x128/a.App.png")  # a symlink is not a regular file
+    (item,) = backend(inst).list_items()
+    assert item.icon == str(icons / "64x64/a.App.png")
+
+    (icons / "128x128/a.App.png").unlink()
     (icons / "128x128/a.App.png").write_bytes(b"png")
     (item,) = backend(inst).list_items()
     assert item.icon == str(icons / "128x128/a.App.png")
