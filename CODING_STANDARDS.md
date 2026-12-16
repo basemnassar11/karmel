@@ -18,4 +18,4 @@ This file is read during review, not implementation. `AGENTS.md` is the implemen
 
 - Verify the spec's settled interfaces against the diff. An implemented-but-different shape is a finding even when the tests pass.
 - Prefer the deletion test: deleting the module should concentrate complexity in the projection or executor, not leave a second copy.
-- The implementation agent has already run the suite. The review spends its budget on the diff, the spec and these standards, not on re-running tests.
+- Start from the diff, the spec and these standards; read only files the diff touches, targeted to the finding, not the whole tree. The implementation agent has already run the suite.

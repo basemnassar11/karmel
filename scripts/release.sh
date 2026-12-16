@@ -51,6 +51,13 @@ if [[ "$published" == true ]]; then
 fi
 
 echo "release: the workflow did not publish v$version; building locally." >&2
+if [[ -n "$run_id" ]]; then
+  run_url=$(gh run view "$run_id" --json url --jq .url 2>/dev/null || true)
+  if [[ -n "$run_url" ]]; then
+    echo "release: inspect the failed run: $run_url" >&2
+  fi
+  echo "release: or run: gh run view $run_id --log-failed" >&2
+fi
 cleanup() {
   git checkout -- debian/rules 2>/dev/null || true
   rm -f debian/karmel.debhelper.log

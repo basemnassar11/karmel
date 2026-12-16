@@ -41,7 +41,7 @@ jobs:
       - name: Install Debian packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends debhelper dpkg-dev python3-pytest
+          sudo apt-get install -y --no-install-recommends debhelper dpkg-dev python3-pytest build-essential
 
       - name: Resolve version and bump if needed
         id: version

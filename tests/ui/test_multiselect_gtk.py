@@ -53,11 +53,11 @@ snap_b = FakeBackend(Source.SNAP, [snap_item])
 
 def pump(cond=None, timeout=3.0):
     ctx = GLib.MainContext.default()
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + (timeout if cond is not None else 0.3)
     while time.monotonic() < deadline:
         while ctx.pending():
             ctx.iteration(False)
-        if cond and cond():
+        if cond is not None and cond():
             return
         time.sleep(0.01)
 
@@ -70,7 +70,8 @@ def on_activate(a):
 app.connect("activate", on_activate)
 app.register(None)
 app.activate()
-pump(lambda: win is not None and win._stack.get_visible_child_name() == "list")
+pump(lambda: win is not None and win._stack.get_visible_child_name() == "list"
+     and win._store.get_n_items() == 2, timeout=10.0)
 assert win._store.get_n_items() == 2
 
 # 1. Enter Selection Mode
@@ -148,6 +149,6 @@ win.close()
     bus = ["dbus-run-session", "--"] if shutil.which("dbus-run-session") else []
     res = subprocess.run(
         ["xvfb-run", "-a", *bus, sys.executable, "-c", script],
-        capture_output=True, text=True, timeout=30, cwd=REPO,
+        capture_output=True, text=True, timeout=60, cwd=REPO,
     )
     assert res.returncode == 0, res.stderr

@@ -20,7 +20,8 @@ def run_dialog(mode, root) -> str:
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()  # the outcome's description can span lines
     start = next(i for i, line in enumerate(lines) if line.startswith(("OUTCOME", "TIMEOUT")))
-    return "\n".join(lines[start:])
+    end = next((i for i in range(start + 1, len(lines)) if lines[i] == "OUTCOME_END"), len(lines))
+    return "\n".join(lines[start:end])
 
 
 @pytest.fixture

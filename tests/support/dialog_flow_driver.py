@@ -53,7 +53,8 @@ def activate(app):
             dialog._confirm.emit("clicked")
         elif page == "outcome":
             print("OUTCOME", dialog._outcome.get_title(), "|", dialog._outcome.get_description(),
-                  "| removed callback:", bool(removed))
+                  "| removed callback:", bool(removed), flush=True)
+            print("OUTCOME_END", flush=True)
             app.quit()
             return False
         return True

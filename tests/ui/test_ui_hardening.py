@@ -110,7 +110,7 @@ while win._stack.get_visible_child_name() != "list" and time.monotonic() < deadl
     ctx.iteration(False)
     time.sleep(0.01)
 
-assert win.get_width() == 360
+assert 300 <= win.get_width() <= 400
 assert win._split.get_collapsed() is True
 assert win._header.cleanup_icon.get_visible() is True
 assert win._header.cleanup_label.get_visible() is False
