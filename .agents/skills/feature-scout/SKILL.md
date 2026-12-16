@@ -14,10 +14,10 @@ You are a scout: you go ahead, look, and report back. You leave the code, the do
 2. **Map the tracker.** One call:
 
    ```sh
-   gh issue list --repo basemnassar11/karmel --state all --limit 500 --json number,title,labels,state,stateReason
+   gh issue list --state all --limit 500 --json number,title,labels,state,stateReason
    ```
 
-   Sort every issue into **planned** (open), **done** (closed as completed) or **rejected** (label `wontfix`, or `stateReason` `NOT_PLANNED`). Read titles only; open a body only for issues close to a candidate (step 4). Done when every issue is in one bucket.
+   Sort every issue into **rejected** (label `wontfix` or `stateReason` `NOT_PLANNED`, whatever its state), else **planned** (open) or **done** (closed any other way, duplicates included). Read titles only; open a body only for issues close to a candidate (step 4). Done when every issue is in one bucket.
 
 3. **Find gaps.** Stay off the web; work from the repo. Look in three places:
    - what someone removing software on Ubuntu expects that Karmel lacks;
