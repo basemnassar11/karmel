@@ -26,6 +26,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             python3-apt python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-flatpak-1.0 \
-            python3-pytest xvfb dbus-x11 gvfs fakeroot debhelper dpkg-dev build-essential
+            python3-pytest python3-lxml xvfb dbus-x11 gvfs fakeroot debhelper dpkg-dev build-essential
       - name: Run the suite
         run: python3 -m pytest -q

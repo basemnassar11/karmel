@@ -74,7 +74,8 @@ def build_working_page(
         box.append(heading)
         box.append(bar)
     else:
-        spinner = Adw.Spinner(width_request=32, height_request=32, halign=Gtk.Align.CENTER)
+        spinner = Gtk.Spinner(width_request=32, height_request=32, halign=Gtk.Align.CENTER)
+        spinner.start()
         label = Gtk.Label(label=title, wrap=True, justify=Gtk.Justification.CENTER)
         label.add_css_class("heading")
         box.append(spinner)
