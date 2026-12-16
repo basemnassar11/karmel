@@ -38,7 +38,7 @@ class ConfirmText:
 def preview_header(items: Sequence[InstalledItem]) -> tuple[str, str]:
     """Title and subtitle for the Preview dialog header."""
     if len(items) == 1:
-        return items[0].name, items[0].source.label
+        return items[0].display_name or items[0].name, items[0].source.label
     sources = ", ".join(dict.fromkeys(i.source.label for i in items))
     return _("Remove {n} items").format(n=len(items)), sources
 
@@ -67,7 +67,9 @@ def refusal_lines(preview: Preview) -> list[str]:
             lines.append(f"{name}: {why}" if len(preview.selected_items) > 1 else why)
     elif preview.cannot_remove:
         lines.append(preview.cannot_remove)
-    lines.extend(f"{h.item.name}: {' '.join(h.reasons)}" for h in preview.protected_hits)
+    lines.extend(
+        f"{h.item.display_name or h.item.name}: {' '.join(h.reasons)}"
+        for h in preview.protected_hits)
     if preview.used_by_items:
         for name, users in preview.used_by_items:
             lines.append(_("{name} is still used by {users}, which would stop working. Remove those first.")
@@ -124,7 +126,9 @@ def cleanup_step_text(step: CleanupStep) -> tuple[str, str]:
     """Title and subtitle of a Cleanup Step row; a skipped step says why instead of what."""
     title = _STEP_TITLES[step.kind]
     if step.skipped:
-        why = " ".join(f"{h.item.name}: {' '.join(h.reasons)}" for h in step.protected_hits)
+        why = " ".join(
+            f"{h.item.display_name or h.item.name}: {' '.join(h.reasons)}"
+            for h in step.protected_hits)
         return title, _("Skipped. {why}").format(why=why)
     if not step.entries:
         return title, _("Nothing to remove")

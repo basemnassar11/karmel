@@ -43,6 +43,16 @@ def test_a_snap_names_its_channel_and_a_flatpak_its_remote():
     assert dict(reinstall_sections(flatpak))["Will be installed"] == ["org.example.Notes 1.0 from flathub"]
 
 
+def test_a_flatpak_reinstall_preview_uses_the_recorded_appstream_name():
+    preview = plan_reinstall(
+        entry("flatpak", "app/org.gnome.Calculator/x86_64/stable",
+              details={"version": "1.0", "build": "1.0", "name": "Calculator"}),
+        Offers(where="flathub"))
+
+    assert dict(reinstall_sections(preview))["Will be installed"] == ["Calculator 1.0 from flathub"]
+    assert reinstall_confirm_text(preview).label == "Reinstall Calculator"
+
+
 def test_a_refused_reinstall_gives_the_reason_and_cannot_be_confirmed():
     preview = plan_reinstall(entry("manual", "/opt/thing"), None)
 

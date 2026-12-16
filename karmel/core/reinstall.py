@@ -71,8 +71,26 @@ class ReinstallPreview:
         return bool(self.offer and self.offer.snapshot)
 
 
+def recorded_name(entry: HistoryEntry) -> str:
+    """The AppStream name recorded with a Flatpak History entry, when it is a non-empty string."""
+    if entry.source != "flatpak" or not isinstance(entry.details, dict):
+        return ""
+    raw = entry.details.get("name")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _flatpak_app_id(item: str) -> str:
+    parts = item.split("/")
+    return parts[1] if len(parts) == 4 and parts[0] in ("app", "runtime") else ""
+
+
 def display_name(entry: HistoryEntry) -> str:
     item = entry.items[0] if entry.items else ""
+    if name := recorded_name(entry):
+        return name
+    app_id = _flatpak_app_id(item)
+    if app_id and entry.source in ("flatpak", "multi", ""):
+        return app_id
     return item.split("/")[1] if entry.source == "flatpak" and item.count("/") == 3 else item
 
 

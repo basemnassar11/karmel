@@ -1,8 +1,9 @@
 """The Reinstall Preview: what a History record plus the Source's offer add up to."""
 
+from dataclasses import replace
 from datetime import datetime, timezone
 
-from karmel.core.reinstall import Offer, blocked_reason, plan_reinstall
+from karmel.core.reinstall import Offer, blocked_reason, display_name, plan_reinstall
 from karmel.history import HistoryEntry, HistoryStep, HistoryUser
 
 
@@ -71,6 +72,23 @@ def test_app_images_and_manual_installs_are_not_reinstallable_and_say_why():
         result = plan_reinstall(entry(source), None)
 
         assert "can't be reinstalled" in result.refused and result.offer is None
+
+
+def test_display_name_prefers_a_recorded_appstream_name_and_falls_back_to_the_app_id():
+    ref = "app/org.gnome.Calculator/x86_64/stable"
+    record = entry("flatpak", ref, name="Calculator")
+
+    assert display_name(record) == "Calculator"
+    for details in ({}, {"name": ""}, {"name": "   "}, {"name": 7}, {"name": ["x"]}):
+        assert display_name(replace(record, details=details)) == "org.gnome.Calculator"
+
+
+def test_a_flatpak_refusal_uses_the_recorded_appstream_name():
+    record = entry("flatpak", "app/org.gnome.Calculator/x86_64/stable", name="Calculator")
+
+    result = plan_reinstall(record, Offers(Offer(installed=True)))
+
+    assert result.refused == "Calculator is installed again already."
 
 
 def test_an_old_record_without_a_source_is_not_reinstallable():

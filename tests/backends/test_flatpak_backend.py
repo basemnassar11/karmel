@@ -1,5 +1,7 @@
 import gzip
+import os
 import sys
+from datetime import datetime, timezone
 
 import pytest
 
@@ -235,6 +237,165 @@ def test_the_verified_flag_falls_back_to_the_catalog_when_the_appdata_says_nothi
     (item,) = backend(inst).list_items()
 
     assert item.flatpak.flathub_verified is True
+
+
+def appdata(app_id="a.Own", name="Own App", summary="Useful summary", extra="", wrapper=""):
+    component = (f'<component type="desktop-application"><id>{app_id}</id>'
+                 f'<name>{name}</name><summary>{summary}</summary>{extra}</component>')
+    return f"<components>{wrapper}{component}</components>" if wrapper else component
+
+
+def test_appstream_name_and_summary_are_read_from_the_installed_refs_own_appdata():
+    ref = FakeRef(name="a.Own", appdata=appdata("a.Own.desktop", "Own App", "Makes notes"))
+    inst = FakeInstallation([ref], {"flathub": FakeRemote()})
+
+    (item,) = backend(inst).list_items()
+
+    assert item.name == "a.Own"  # the app ID stays the identity
+    assert item.display_name == "Own App"
+    assert item.description == "Makes notes"
+
+
+def test_appstream_uses_the_component_whose_id_matches_the_app():
+    other = ('<component type="desktop-application"><id>other.App</id>'
+             '<name>Wrong</name><summary>Wrong summary</summary></component>')
+    ref = FakeRef(name="a.App", appdata=appdata("a.App", "Right", "Right summary", wrapper=other))
+    inst = FakeInstallation([ref], {"flathub": FakeRemote()})
+
+    (item,) = backend(inst).list_items()
+
+    assert item.display_name == "Right" and item.description == "Right summary"
+
+
+def test_appstream_reads_direct_untranslated_children_only():
+    xml = ('<component type="desktop-application"><id>a.Calc.desktop</id>'
+           '<developer><name>Wrong Developer</name></developer>'
+           '<name xml:lang="de">Rechner</name><name>Calculator</name>'
+           '<summary xml:lang="de">Rechnen</summary><summary>Do maths</summary></component>')
+    inst = FakeInstallation([FakeRef(name="a.Calc", appdata=xml)], {"flathub": FakeRemote()})
+
+    (item,) = backend(inst).list_items()
+
+    assert (item.display_name, item.description) == ("Calculator", "Do maths")
+
+
+def test_localized_only_or_nested_appstream_names_fall_back_to_the_app_id():
+    localized = ('<component><id>a.Calc</id><name xml:lang="de">Rechner</name>'
+                 '<summary xml:lang="de">Rechnen</summary></component>')
+    nested = '<component><id>a.Calc</id><developer><name>Dev Only</name></developer></component>'
+    inst = FakeInstallation(
+        [FakeRef(name="a.Calc", appdata=localized), FakeRef(name="a.Other", appdata=nested)],
+        {"flathub": FakeRemote()})
+
+    items = by_name(backend(inst).list_items())
+
+    assert (items["a.Calc"].display_name, items["a.Calc"].description) == ("", "")
+    assert (items["a.Other"].display_name, items["a.Other"].description) == ("", "")
+
+
+def test_missing_or_malformed_appdata_falls_back_quietly():
+    class BadGzip(FakeRef):
+        def load_appdata(self):
+            from gi.repository import GLib
+            return GLib.Bytes.new(b"not gzip")
+
+    malformed = FakeRef(name="a.Malformed", appdata="<component><id>a.Malformed")
+    runtime = FakeRef(kind="runtime", name="a.Runtime", metadata=RUNTIME_METADATA)
+    inst = FakeInstallation(
+        [FakeRef(name="a.Missing"), malformed, BadGzip(name="a.BadGzip"), runtime],
+        {"flathub": FakeRemote()})
+
+    items = by_name(backend(inst).list_items())
+
+    for app_id in ("a.Missing", "a.Malformed", "a.BadGzip", "a.Runtime"):
+        assert (items[app_id].display_name, items[app_id].description) == ("", "")
+
+
+def test_appstream_parse_is_shared_with_the_flathub_verified_flag():
+    calls = []
+
+    class CountingRef(FakeRef):
+        def load_appdata(self):
+            calls.append(self.get_name())
+            return super().load_appdata()
+
+    xml = ('<component><id>a.Own</id><name>Own App</name><summary>Summary</summary><custom>'
+           '<value key="flathub::verification::verified">true</value></custom></component>')
+    inst = FakeInstallation([CountingRef(name="a.Own", appdata=xml)], {"flathub": FakeRemote()})
+
+    (item,) = backend(inst).list_items()
+
+    assert calls == ["a.Own"]
+    assert (item.display_name, item.description, item.flatpak.flathub_verified) == (
+        "Own App", "Summary", True)
+
+
+def test_helper_path_reads_appstream_name_and_summary_without_catalogs():
+    inst = FakeInstallation(
+        [FakeRef(name="a.Own", appdata=appdata("a.Own", "Own App", "Makes notes"))],
+        {"flathub": FakeRemote()})
+    helper_backend = FlatpakBackend(lambda: [inst], read_catalogs=False)
+
+    (item,) = helper_backend.list_items()
+
+    assert (item.display_name, item.description) == ("Own App", "Makes notes")
+    assert item.flatpak.flathub_verified is None  # the helper still skips the catalog and verified flag
+
+
+def test_installed_date_comes_from_the_deployment_directories_mtime(tmp_path):
+    deploy = tmp_path / "app/org.example.Notes/x86_64/stable/commit-1"
+    deploy.mkdir(parents=True)
+    when = datetime(2025, 4, 5, 6, 7, tzinfo=timezone.utc)
+    os.utime(deploy, (when.timestamp(), when.timestamp()))
+    inst = FakeInstallation([FakeRef(name="org.example.Notes", deploy_dir=deploy)],
+                            {"flathub": FakeRemote()})
+
+    (item,) = backend(inst).list_items()
+
+    assert item.installed_date == when
+    assert item.installed_date.tzinfo is timezone.utc
+
+
+def test_an_unreadable_or_missing_deployment_directory_leaves_date_and_icon_unset(tmp_path):
+    missing = tmp_path / "gone"
+    inst = FakeInstallation(
+        [FakeRef(name="a.MissingDir", deploy_dir=missing), FakeRef(name="a.NoDir")],
+        {"flathub": FakeRemote()})
+
+    items = by_name(backend(inst).list_items())
+
+    for item in items.values():
+        assert (item.installed_date, item.icon) == (None, "")
+
+
+def test_local_appstream_icon_prefers_128_then_64_and_skips_non_files(tmp_path):
+    deploy = tmp_path / "deploy"
+    icons = deploy / "files/share/app-info/icons/flatpak"
+    (icons / "64x64").mkdir(parents=True)
+    (icons / "64x64/a.App.png").write_bytes(b"png")
+    inst = FakeInstallation([FakeRef(name="a.App", deploy_dir=deploy)], {"flathub": FakeRemote()})
+
+    (item,) = backend(inst).list_items()
+    assert item.icon == str(icons / "64x64/a.App.png")
+
+    (icons / "128x128/a.App.png").mkdir(parents=True)  # a directory is not an icon file
+    (item,) = backend(inst).list_items()
+    assert item.icon == str(icons / "64x64/a.App.png")
+
+    (icons / "128x128/a.App.png").rmdir()
+    (icons / "128x128/a.App.png").write_bytes(b"png")
+    (item,) = backend(inst).list_items()
+    assert item.icon == str(icons / "128x128/a.App.png")
+
+
+def test_a_deployment_without_a_local_icon_leaves_icon_unset(tmp_path):
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+    inst = FakeInstallation([FakeRef(name="a.App", deploy_dir=deploy)], {"flathub": FakeRemote()})
+
+    (item,) = backend(inst).list_items()
+
+    assert item.icon == ""
 
 
 def test_permission_overrides_of_the_installation_are_applied(tmp_path):

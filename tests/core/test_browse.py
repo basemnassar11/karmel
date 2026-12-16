@@ -10,10 +10,10 @@ def day(d):
     return datetime(2025, 1, d, tzinfo=timezone.utc)
 
 
-def item(name, source=Source.APT, size=100, date=None, description="", trust=None):
+def item(name, source=Source.APT, size=100, date=None, description="", trust=None, display_name=""):
     return InstalledItem(
         name=name, version="1.0", source=source, installed_size=size,
-        explicitly_installed=True, description=description,
+        explicitly_installed=True, description=description, display_name=display_name,
         installed_date=date, trust_rating=trust,
     )
 
@@ -78,6 +78,24 @@ def test_sort_by_installed_date_puts_unknown_dates_first_ascending(fixture_inven
 def test_trust_filter_is_inactive_until_ratings_exist(fixture_inventory):
     assert ratings_available(fixture_inventory) is True
     assert ratings_available([item("a"), item("b")]) is False
+
+
+def test_search_matches_a_flatpaks_appstream_name_and_its_app_id():
+    fp = item("org.gnome.Notes", Source.FLATPAK, display_name="Jotter")
+
+    assert names(browse([fp], View(text="jotter"))) == ["org.gnome.Notes"]
+    assert names(browse([fp], View(text="org.gnome"))) == ["org.gnome.Notes"]
+
+
+def test_name_sort_uses_the_appstream_name_with_app_id_fallback():
+    items = [
+        item("org.zeta.App", Source.FLATPAK, display_name="Aardvark"),
+        item("org.example.Notes", Source.FLATPAK),
+        item("alsa", Source.APT),
+    ]
+
+    assert names(browse(items, View(sort=SortKey.NAME))) == [
+        "org.zeta.App", "alsa", "org.example.Notes"]
 
 
 def test_search_matches_arabic_and_persian_yeh_kaf_without_stripping_zwnj():

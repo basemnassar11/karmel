@@ -185,13 +185,16 @@ class RemovalFacts:
                 })
             elif item.source is Source.FLATPAK and item.flatpak:
                 app_id = item.flatpak.ref.split("/")[1]
+                facts = {
+                    "version": item.version, "build": item.flatpak.commit,
+                    "origin": item.flatpak.origin, "per_user": item.flatpak.per_user,
+                }
+                if item.display_name:
+                    facts["name"] = item.display_name
                 details.append({
                     "item": item.flatpak.ref, "source": "flatpak",
                     "names": sorted({item.name, app_id}),
-                    "details": {
-                        "version": item.version, "build": item.flatpak.commit,
-                        "origin": item.flatpak.origin, "per_user": item.flatpak.per_user,
-                    },
+                    "details": facts,
                 })
             else:
                 path = item_identity(item).key

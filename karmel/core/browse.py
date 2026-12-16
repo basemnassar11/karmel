@@ -55,10 +55,10 @@ def browse(items: Iterable[InstalledItem], view: View) -> list[InstalledItem]:
         i for i in items
         if (view.source is None or i.source is view.source)
         and (view.trust is None or i.trust_rating is view.trust)
-        and all(w in _search_fold(f"{i.name} {i.description}") for w in words)
+        and all(w in _search_fold(f"{i.name} {i.display_name} {i.description}") for w in words)
     ]
     keys = {
-        SortKey.NAME: lambda i: i.name.casefold(),
+        SortKey.NAME: lambda i: (i.display_name or i.name).casefold(),
         SortKey.SIZE: lambda i: i.installed_size,
         SortKey.DATE: lambda i: _utc(i.installed_date),
     }

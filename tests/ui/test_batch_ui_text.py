@@ -92,6 +92,33 @@ def test_history_entry_items_show_per_item_reinstall_eligibility():
     assert sub_items[2].reinstallable is False and "can't be reinstalled" in sub_items[2].blocked_reason
 
 
+def test_history_entry_items_use_recorded_flatpak_appstream_names_when_present():
+    ref = "app/org.example.App/x86_64/stable"
+    entry = HistoryEntry(
+        id="c" * 32,
+        kind="remove",
+        time=datetime(2026, 12, 11, tzinfo=timezone.utc),
+        user=HistoryUser(1000, "basem"),
+        items=("vlc", ref),
+        orphaned_dependencies=(),
+        steps=(),
+        status="done",
+        source="multi",
+        item_details=(
+            {"item": "vlc", "source": "apt", "details": {"version": "1.0", "build": "1.0"}},
+            {"item": ref, "source": "flatpak",
+             "details": {"version": "2.0", "build": "c1", "origin": "flathub", "per_user": False,
+                         "name": "Example App"}},
+        ),
+    )
+
+    top = describe_entry(entry)
+    rows = describe_entry_items(entry)
+
+    assert "Example App" in top.title and ref not in top.title
+    assert rows[1].label == "Example App" and rows[1].reinstallable
+
+
 def test_history_entry_items_are_hidden_when_multi_removal_did_not_finish():
     entry = HistoryEntry(
         id="b" * 32,

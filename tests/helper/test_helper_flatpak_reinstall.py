@@ -23,9 +23,14 @@ from tests.support.reinstall_run import last_removal, reinstall_plan, run_reinst
 PLATFORM = "org.freedesktop.Platform"
 
 
-def app(name, commit="commit-1"):
-    return FakeRef(name=name, commit=commit,
+def app(name, commit="commit-1", appdata=None):
+    return FakeRef(name=name, commit=commit, appdata=appdata,
                    metadata=f"[Application]\nname={name}\nruntime={PLATFORM}/x86_64/24.08\n")
+
+
+def appdata(name):
+    return (f'<component type="desktop-application"><id>{name}.desktop</id>'
+            f'<name>{name} App</name><summary>A test app</summary></component>')
 
 
 def runtime():
@@ -83,6 +88,20 @@ def test_a_removal_records_the_remote_and_installation_it_came_from(machine, use
 
     assert entry.source == "flatpak"
     assert (entry.details["origin"], entry.details["per_user"], entry.details["build"]) == ("flathub", True, "commit-1")
+
+
+def test_a_reinstall_history_record_carries_the_recorded_appstream_name_forward(machine):
+    state = machine.state()
+    state["installations"][0]["refs"][0]["appdata"] = appdata("a.Sys")
+    machine.file.write_text(json.dumps(state))
+    entry = machine.remove("a.Sys", False)
+    assert entry.details["name"] == "a.Sys App"
+
+    result = machine.run(machine.plan(entry))
+
+    assert result.code == Exit.OK, result.result
+    record = [e for e in read_history(history_path(machine.root)) if e.kind == "reinstall"][-1]
+    assert record.details.get("name") == "a.Sys App"
 
 
 def test_a_system_flatpak_is_reinstalled_in_the_root_helper_with_the_runtime_it_needs(machine):

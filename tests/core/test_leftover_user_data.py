@@ -109,6 +109,15 @@ def test_only_the_given_home_is_looked_in(fs, tmp_path):
     assert [e.path for e in entries] == [fs.home / ".config/blender"]
 
 
+def test_a_flatpaks_appstream_name_is_never_used_to_match_leftover_user_data(fs):
+    fs.directory("~/.config/firefox")
+    fs.directory("~/.var/app/org.example.Tool")
+    target = item("org.example.Tool", Source.FLATPAK, display_name="firefox", flatpak=FlatpakFacts(
+        ref="app/org.example.Tool/x86_64/stable", kind=FlatpakKind.APP, per_user=False, origin="flathub"))
+
+    assert sorted(found(fs, target)) == [".var/app/org.example.Tool"]
+
+
 def test_system_and_user_flatpak_installs_of_one_ref_are_distinct(fs):
     fs.directory("~/.var/app/org.example.App")
     system = item("org.example.App", Source.FLATPAK, flatpak=FlatpakFacts(

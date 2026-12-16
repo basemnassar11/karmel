@@ -3,7 +3,8 @@
 import pytest
 
 from karmel.backends.apt import AptBackend
-from karmel.core.model import RemovalMode
+from karmel.core import protected
+from karmel.core.model import FlatpakFacts, FlatpakKind, InstalledItem, RemovalMode, Source
 from karmel.core.planning import plan_removal
 from karmel.core.protected import MachineFacts
 from tests.support.apt_root import desktop_entry
@@ -53,6 +54,21 @@ def test_an_ordinary_package_is_not_refused(apt_root):
 
     assert not p.refused
     assert p.protected_hits == ()
+
+
+def test_flatpak_protection_uses_the_app_id_not_the_appstream_display_name():
+    karmel_facts = FlatpakFacts(
+        "app/io.github.basemnassar11.Karmel/x86_64/stable", FlatpakKind.APP, False, "flathub")
+    karmel = InstalledItem(
+        "io.github.basemnassar11.Karmel", "1.0", Source.FLATPAK, 0, True,
+        display_name="Calculator", flatpak=karmel_facts)
+    other = InstalledItem(
+        "org.example.Other", "1.0", Source.FLATPAK, 0, True, display_name="Karmel",
+        flatpak=FlatpakFacts("app/org.example.Other/x86_64/stable", FlatpakKind.APP, False, "flathub"))
+
+    assert [h.item.name for h in protected.check((karmel,), MachineFacts())] == [
+        "io.github.basemnassar11.Karmel"]
+    assert protected.check((other,), MachineFacts()) == ()
 
 
 def test_a_protected_orphaned_dependency_refuses_the_whole_removal(apt_root):

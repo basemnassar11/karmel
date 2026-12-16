@@ -36,11 +36,12 @@ EXTENSION_METADATA = (
 class FakeRef:
     def __init__(self, kind="app", name="org.example.Notes", branch="stable", origin="flathub",
                  size=1000, eol=None, eol_rebase=None, version="1.2", metadata=None, commit="commit-1",
-                 appdata=None):
+                 appdata=None, deploy_dir=None):
         self._kind, self._name, self._branch, self._origin, self._commit = kind, name, branch, origin, commit
         self._size, self._eol, self._rebase, self._version = size, eol, eol_rebase, version
         self._metadata = APP_METADATA if metadata is None else metadata
         self._appdata = appdata  # the app's own AppStream XML, as libflatpak's load_appdata gives it (gzipped)
+        self._deploy_dir = deploy_dir
 
     def get_kind(self): return SimpleNamespace(value_nick=self._kind)
     def get_name(self): return self._name
@@ -60,13 +61,17 @@ class FakeRef:
             raise GLib.Error("No appdata for this ref")
         import gzip
         return GLib.Bytes.new(gzip.compress(self._appdata.encode()))
+
+    def get_deploy_dir(self):
+        return None if self._deploy_dir is None else str(self._deploy_dir)
+
     def format_ref(self): return f"{self._kind}/{self._name}/x86_64/{self._branch}"
 
     def spec(self) -> dict:
         """What FakeRef(**spec) needs to rebuild this ref (the helper tests' state file)."""
         return {"kind": self._kind, "name": self._name, "branch": self._branch,
                 "origin": self._origin, "size": self._size, "metadata": self._metadata,
-                "commit": self._commit}
+                "commit": self._commit, "appdata": self._appdata}
 
 
 class FakeRemote:

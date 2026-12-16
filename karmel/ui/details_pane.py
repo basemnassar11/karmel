@@ -163,9 +163,10 @@ class DetailsPane(Adw.Bin):
             return
 
         set_item_icon(self._icon, item)
-        self._item_name.set_label(item.name)
+        label = item.display_name or item.name
+        self._item_name.set_label(label)
         self._item_sub.set_label(f"{format_size(item.installed_size)} · {item.source.label}")
-        set_accessible_label(self._remove_button, _("Remove {name}").format(name=item.name))
+        set_accessible_label(self._remove_button, _("Remove {name}").format(name=label))
 
         for group in self._shown_groups:
             self._page.remove(group)

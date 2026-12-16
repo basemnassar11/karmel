@@ -116,9 +116,13 @@ def _do(plan: Plan, installations, transactions, machine, remove: bool, measured
     if fingerprint(item, plan.mode, sim) != plan.fingerprint:
         return {"status": "changed", "message": CHANGED}
     if not remove:
-        return {"status": "ok", "details": {
+        details = {
             "version": item.version, "build": item.flatpak.commit, "origin": item.flatpak.origin,
-            "per_user": item.flatpak.per_user}}
+            "per_user": item.flatpak.per_user,
+        }
+        if item.display_name:
+            details["name"] = item.display_name
+        return {"status": "ok", "details": details}
 
     free_before = free_space([measured])
     message = ""

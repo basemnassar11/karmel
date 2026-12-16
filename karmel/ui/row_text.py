@@ -105,7 +105,7 @@ def describe(item: InstalledItem, home: Path | None = None) -> RowText:
     parts.append(how)
     level = rate(item).level
     return RowText(
-        title=item.name,
+        title=item.display_name or item.name,
         subtitle=" · ".join(parts),
         size=format_size(item.installed_size),
         trust=trust_label(level),
@@ -116,7 +116,7 @@ def describe(item: InstalledItem, home: Path | None = None) -> RowText:
 def details(item: InstalledItem) -> DetailsText:
     rating = rate(item)
     return DetailsText(
-        title=item.name,
+        title=item.display_name or item.name,
         rating=trust_label(rating.level),
         evidence=tuple(e.text for e in rating.evidence),
         level=rating.level,

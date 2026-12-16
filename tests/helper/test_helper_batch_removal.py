@@ -20,8 +20,14 @@ from tests.support.fake_flatpak import RUNTIME_METADATA, FakeRef, state_provider
 from tests.support.helper_run import plan_json, run_helper
 
 
-def _fp_app(name, runtime="org.freedesktop.Platform"):
-    return FakeRef(name=name, metadata=f"[Application]\nname={name}\nruntime={runtime}/x86_64/24.08\n")
+def _fp_app(name, runtime="org.freedesktop.Platform", appdata=None):
+    return FakeRef(name=name, metadata=f"[Application]\nname={name}\nruntime={runtime}/x86_64/24.08\n",
+                   appdata=appdata)
+
+
+def _appdata(name):
+    return (f'<component type="desktop-application"><id>{name}.desktop</id>'
+            f'<name>{name} App</name><summary>A test app</summary></component>')
 
 
 def _fp_runtime(name="org.freedesktop.Platform"):
@@ -129,6 +135,24 @@ def test_cross_source_batch_removal_succeeds_and_writes_one_history_record(
     assert entries[0].status == "done"
     assert entries[0].source == "multi"
     assert len(entries[0].items) == 6
+
+
+def test_batch_history_records_each_flatpaks_appstream_name_from_the_helpers_read(tmp_path, apt_root):
+    root = apt_root.build()
+    fp_state = tmp_path / "flatpak.json"
+    one, two = _fp_app("a.One", appdata=_appdata("a.One")), _fp_app("a.Two", appdata=_appdata("a.Two"))
+    fp_state.write_text(json.dumps({"installations": [{"per_user": False, "refs": [one.spec(), two.spec()]}]}))
+    backend = FlatpakBackend(lambda: state_providers(fp_state)[0]())
+    preview = plan_removal(backend, backend.list_items(), RemovalMode.REMOVE, machine=MachineFacts())
+    plan = plan_from_preview(preview)
+
+    result = run_helper(root, "remove", stdin=plan_json(plan), env={"KARMEL_HELPER_TEST_FLATPAK": str(fp_state)})
+
+    assert result.code == Exit.OK, result.stderr
+    (entry,) = read_history(root / "var/lib/karmel/history.jsonl")
+    assert entry.source == "multi"
+    assert [d["details"]["name"] for d in entry.item_details if d["source"] == "flatpak"] == [
+        "a.One App", "a.Two App"]
 
 
 def test_batch_fails_fast_when_an_item_fails_leaving_later_items_and_cleanup_untouched(

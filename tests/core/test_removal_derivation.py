@@ -154,6 +154,25 @@ def test_flatpak_used_by_is_per_installation_and_apps_come_before_runtimes():
     assert refused.used_by_items == (("org.freedesktop.Platform", ("org.example.App",)),)
 
 
+def test_flatpak_display_names_do_not_enter_data_names_labels_or_used_by():
+    from dataclasses import replace
+
+    app = replace(fp("org.example.App"), display_name="Friendly Notes")
+    runtime = replace(fp("org.freedesktop.Platform", kind=FlatpakKind.RUNTIME), display_name="Platform")
+    reads = SourceReads(flatpak=FlatpakRead({
+        item_identity(app): Simulation(space_freed=1000),
+        item_identity(runtime): Simulation(space_freed=5000, used_by=("org.example.App",)),
+    }))
+
+    refused = derive_removal(RemovalRequest((runtime,), RemovalMode.REMOVE), reads, MachineFacts())
+    facts = derive_removal(RemovalRequest((app,), RemovalMode.REMOVE), reads, MachineFacts())
+
+    assert refused.used_by_items == (("org.freedesktop.Platform", ("org.example.App",)),)
+    assert refused.all_labels == ("org.freedesktop.Platform",)
+    assert facts.all_names == {"org.example.App"}
+    assert facts.all_labels == ("org.example.App",)
+
+
 def test_cleanup_files_are_deduplicated_and_counted_once():
     shared = Path("/usr/local/share/icons/shared.png")
     one = file_item("one", "/opt/one", source=Source.MANUAL)

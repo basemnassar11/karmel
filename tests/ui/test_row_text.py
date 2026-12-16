@@ -27,6 +27,16 @@ def test_row_shows_name_version_source_size_and_explicit():
     assert row.size == "409.6\u00a0kB"  # 400 KiB in SI units, as GNOME Files shows
 
 
+def test_row_and_details_titles_use_the_appstream_name_with_app_id_fallback():
+    named = item(name="org.gnome.Calculator", source=Source.FLATPAK, display_name="Calculator")
+    fallback = item(name="org.example.Notes", source=Source.FLATPAK)
+
+    assert describe(named).title == "Calculator"
+    assert details(named).title == "Calculator"
+    assert describe(fallback).title == "org.example.Notes"
+    assert details(fallback).title == "org.example.Notes"
+
+
 def test_row_says_when_an_item_is_only_a_dependency():
     row = describe(item(explicitly_installed=False))
 

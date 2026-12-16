@@ -13,7 +13,9 @@ from karmel.core.model import (
     FlatpakFacts, FlatpakKind, InstalledItem, RemovalMode,
     Simulation, Source,
 )
-from karmel.backends.flatpak_metadata import _override_files, _own_verified, _read_catalog, _read_metadata
+from karmel.backends.flatpak_metadata import (
+    _deployment_details, _override_files, _own_appstream, _read_catalog, _read_metadata,
+)
 from karmel.core.reinstall import Offer
 from karmel.i18n import _
 
@@ -105,6 +107,8 @@ class FlatpakBackend(SourceBackend):
         key = (inst.get_path().get_path(), origin, ref.get_arch())
         if catalogs is not None and key not in catalogs:
             catalogs[key] = _read_catalog(*key)
+        appstream = _own_appstream(ref, None if catalogs is None else catalogs[key])
+        installed_date, icon = _deployment_details(ref)
         facts = FlatpakFacts(
             ref=ref.format_ref(),
             kind=kind,
@@ -114,7 +118,7 @@ class FlatpakBackend(SourceBackend):
             remote_gpg_verify=gpg_verify,
             permissions=perms,
             end_of_life=ref.get_eol() or ref.get_eol_rebase(),
-            flathub_verified=None if catalogs is None else _own_verified(ref, catalogs[key]),
+            flathub_verified=appstream.verified,
             runtime_end_of_life=_runtime_eol(inst, ref),
             from_bundle=gpg_verify is not None and not url,
             commit=ref.get_commit() or "",
@@ -126,6 +130,10 @@ class FlatpakBackend(SourceBackend):
             installed_size=ref.get_installed_size(),
             # libflatpak does not say how a runtime got here: one an app uses came with it.
             explicitly_installed=kind is FlatpakKind.APP or ref.format_ref() not in used,
+            description=appstream.summary,
+            display_name=appstream.name,
+            installed_date=installed_date,
+            icon=icon,
             flatpak=facts,
         )
 

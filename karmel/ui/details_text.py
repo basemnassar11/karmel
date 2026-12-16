@@ -94,7 +94,7 @@ def details(item: InstalledItem) -> list[tuple[str, str]]:
     """(label, value) rows for the details pane; the icon is drawn separately."""
     trust = trust_details(item)
     rows = [
-        (_("Name"), item.name),
+        (_("Name"), item.display_name or item.name),
         (_("Version"), item.version or _("Not versioned")),
         (_("Source"), item.source.label),
     ]

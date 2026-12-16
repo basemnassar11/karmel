@@ -7,13 +7,13 @@ from karmel.core.model import (
 )
 from karmel.helper.protocol import parse_plan, plan_from_preview
 from karmel.ui.preview_text import (
-    cleanup_entry_text, cleanup_step_text, confirm_text, file_lines, leftover_text, refusal_lines,
-    space_summary, space_text,
+    cleanup_entry_text, cleanup_step_text, confirm_text, file_lines, leftover_text, preview_header,
+    refusal_lines, space_summary, space_text,
 )
 
 
-def item(name):
-    return InstalledItem(name, "1", Source.APT, 0, True)
+def item(name, display_name=""):
+    return InstalledItem(name, "1", Source.APT, 0, True, display_name=display_name)
 
 
 def preview(orphans=0, dependents=0, freed=0):
@@ -24,6 +24,25 @@ def preview(orphans=0, dependents=0, freed=0):
         dependent_items=tuple(item(f"d{i}") for i in range(dependents)),
         space_freed=freed,
     )
+
+
+def test_preview_header_uses_the_appstream_name_when_present():
+    fp = InstalledItem("org.gnome.Calculator", "1", Source.FLATPAK, 0, True, display_name="Calculator")
+    unnamed = InstalledItem("org.example.Notes", "1", Source.FLATPAK, 0, True)
+
+    assert preview_header((fp,)) == ("Calculator", "Flatpak")
+    assert preview_header((unnamed,)) == ("org.example.Notes", "Flatpak")
+
+
+def test_item_naming_refusal_lines_use_the_appstream_name_when_present():
+    named = item("org.gnome.Calculator", display_name="Calculator")
+    refused = replace(preview(), protected_hits=(ProtectedHit(named, ("It is needed.",)),))
+    step = CleanupStep(
+        CleanupKind.UNUSED_PACKAGES, (CleanupEntry("x", 0),),
+        (ProtectedHit(named, ("It is needed.",)),))
+
+    assert refusal_lines(refused) == ["Calculator: It is needed."]
+    assert cleanup_step_text(step) == ("Remove unused packages", "Skipped. Calculator: It is needed.")
 
 
 def test_confirm_button_names_the_total_and_is_enabled_for_an_apt_item():

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from karmel.backends.apt import AptBackend
 from karmel.backends.apt_health import describe_problem
-from karmel.core.reinstall import reinstall_fingerprint
+from karmel.core.reinstall import recorded_name, reinstall_fingerprint
 from karmel.helper import apt_install
 from karmel.helper.apt_system import LockBusy, NotStarted
 from karmel.helper.ops import Run, cancelled, changed, finish, step
@@ -28,6 +28,8 @@ def reinstall(run: Run) -> Exit:
     entry = removal_record(plan, run.test_root)
     details = reinstall_details(entry)
     run.history.details["reinstall_of"] = plan.history
+    if name := recorded_name(entry):
+        run.history.details["name"] = name
     if plan.source == "snap":
         return reinstall_snap(run, entry, details)
     if plan.source == "flatpak":

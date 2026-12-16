@@ -22,8 +22,14 @@ from tests.support.helper_run import REPO, plan_json, run_helper
 PLATFORM = "org.freedesktop.Platform"
 
 
-def app(name, runtime=PLATFORM):
-    return FakeRef(name=name, metadata=f"[Application]\nname={name}\nruntime={runtime}/x86_64/24.08\n")
+def app(name, runtime=PLATFORM, appdata=None):
+    return FakeRef(name=name, metadata=f"[Application]\nname={name}\nruntime={runtime}/x86_64/24.08\n",
+                   appdata=appdata)
+
+
+def appdata(name, summary="A test app"):
+    return (f'<component type="desktop-application"><id>{name}.desktop</id>'
+            f'<name>{name} App</name><summary>{summary}</summary></component>')
 
 
 def runtime(name=PLATFORM):
@@ -121,6 +127,18 @@ def test_a_folder_of_another_app_is_refused_before_anything_is_removed(machine, 
     assert len(machine.refs(True)) == 2 and (user_home / ".var/app/a.Other").exists()
 
 
+def test_the_appstream_name_never_authorizes_a_leftover_user_data_path(tmp_path, apt_root, user_home):
+    machine = Machine(tmp_path, apt_root, system=[app("a.Sys", appdata=appdata("a.Sys")), runtime()])
+    folder = user_home / ".var/app/a.Sys App"
+    folder.mkdir(parents=True)
+
+    result = machine.run(machine.plan("a.Sys", user_data=[folder]), home=user_home)
+
+    assert result.code == Exit.REFUSED
+    assert "Leftover User Data" in result.result["message"]
+    assert folder.exists() and "log" not in machine.state()
+
+
 def test_a_runtime_an_app_still_uses_is_refused_and_nothing_is_uninstalled(machine):
     plan = machine.plan(PLATFORM)  # the Preview would refuse it; the helper must say no on its own
 
@@ -201,6 +219,45 @@ def test_the_history_records_a_flatpak_removal(machine):
     (entry,) = read_history(machine.root / "var/lib/karmel/history.jsonl")
     assert entry.kind == "remove" and entry.items == ("app/a.Sys/x86_64/stable",) and entry.status == "done"
     assert [(s.name, s.outcome) for s in entry.steps] == [("remove", "done"), ("unused_runtimes", "done")]
+    assert "name" not in entry.details  # no AppStream name: the UI falls back to the app ID
+
+
+def test_the_history_records_the_appstream_name_from_the_helpers_own_read(tmp_path, apt_root):
+    machine = Machine(tmp_path, apt_root, system=[app("a.Sys", appdata=appdata("a.Sys")), runtime()])
+
+    result = machine.run(machine.plan("a.Sys"))
+
+    assert result.code == Exit.OK
+    (entry,) = read_history(machine.root / "var/lib/karmel/history.jsonl")
+    assert entry.details["name"] == "a.Sys App"
+    assert (entry.details["origin"], entry.details["per_user"]) == ("flathub", False)
+
+
+def test_the_history_uses_the_helpers_fresh_read_when_the_name_changes_after_the_preview(tmp_path, apt_root):
+    machine = Machine(tmp_path, apt_root, system=[app("a.Sys", appdata=appdata("a.Sys")), runtime()])
+    plan = machine.plan("a.Sys")
+    state = machine.state()
+    for spec in state["installations"][0]["refs"]:
+        if spec["name"] == "a.Sys":
+            spec["appdata"] = appdata("a.Sys").replace("a.Sys App", "Fresh Name")
+    machine.file.write_text(json.dumps(state))
+
+    result = machine.run(plan)
+
+    assert result.code == Exit.OK  # the display name is not part of the fingerprint
+    (entry,) = read_history(machine.root / "var/lib/karmel/history.jsonl")
+    assert entry.details["name"] == "Fresh Name"
+
+
+def test_a_plan_cannot_supply_or_override_the_history_name(tmp_path, apt_root):
+    machine = Machine(tmp_path, apt_root, system=[app("a.Sys", appdata=appdata("a.Sys")), runtime()])
+    plan = machine.plan("a.Sys").to_dict()
+    assert "name" not in plan and "display_name" not in plan
+
+    result = machine.run(plan | {"name": "Spoofed Name"})
+
+    assert result.code == Exit.REFUSED and "log" not in machine.state()
+    assert not (machine.root / "var/lib/karmel/history.jsonl").exists()
 
 
 def test_karmel_itself_is_never_removed(tmp_path, apt_root):

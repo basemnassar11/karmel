@@ -1,11 +1,14 @@
 """What the Flatpak backend reads from a ref's own files: sandbox permissions (metadata plus the
-installation's overrides), the Flathub verified flag (the app's own AppStream data, then the remote's
-local catalog)."""
+installation's overrides), the app's own AppStream Details and the Flathub verified flag (the app's
+own AppStream data, then the remote's local catalog)."""
 
 from __future__ import annotations
 
 import gzip
 import xml.etree.ElementTree as ET
+import zlib
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from gi.repository import GLib
@@ -13,23 +16,81 @@ from gi.repository import GLib
 from karmel.core.model import FlatpakPermissions
 
 VERIFIED_KEY = "flathub::verification::verified"
+_XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 
 
-def _own_verified(ref, catalog: dict[str, bool]) -> bool | None:
-    """The Flathub verified flag: from the installed app's own AppStream file (libflatpak's
-    load_appdata), else from the remote's local catalog; None when neither says."""
+@dataclass(frozen=True)
+class AppStream:
+    """The app's own AppStream name and summary, and its Flathub verified flag."""
+
+    name: str = ""
+    summary: str = ""
+    verified: bool | None = None
+
+
+def _own_appstream(ref, catalog: dict[str, bool] | None) -> AppStream:
+    """The installed app's own AppStream name, summary and verified flag in one parse
+    (libflatpak's load_appdata); the catalog fills in the flag when the app's file says
+    nothing, and is skipped when None (the helper). Missing or malformed data falls back
+    to empty details and a catalog-only flag."""
     try:
-        flag = _verified_in(gzip.decompress(ref.load_appdata().get_data()))
-    except (GLib.Error, OSError, ET.ParseError, AttributeError):
-        flag = None
-    return flag if flag is not None else catalog.get(ref.get_name())
+        root = ET.fromstring(gzip.decompress(ref.load_appdata().get_data()))
+    except (GLib.Error, OSError, EOFError, ET.ParseError, AttributeError, zlib.error):
+        return AppStream(verified=None if catalog is None else catalog.get(ref.get_name()))
+    component = _component_for(root, ref.get_name())
+    name = _untranslated_text(component, "name") if component is not None else ""
+    summary = _untranslated_text(component, "summary") if component is not None else ""
+    verified = _verified_in(root)
+    if catalog is None:
+        verified = None
+    elif verified is None:
+        verified = catalog.get(ref.get_name())
+    return AppStream(name, summary, verified)
 
 
-def _verified_in(xml: bytes) -> bool | None:
-    for value in ET.fromstring(xml).iter("value"):
+def _component_for(root, app_id: str):
+    wanted = {app_id, f"{app_id}.desktop"}
+    for component in root.iter("component"):
+        if (component.findtext("id") or "").strip() in wanted:
+            return component
+    return None
+
+
+def _untranslated_text(component, tag: str) -> str:
+    for child in component.findall(tag):
+        if child.get(_XML_LANG) is None and child.get("xml:lang") is None:
+            return (child.text or "").strip()
+    return ""
+
+
+def _verified_in(root) -> bool | None:
+    for value in root.iter("value"):
         if value.get("key") == VERIFIED_KEY:
             return (value.text or "").strip() == "true"
     return None
+
+
+def _deployment_details(ref) -> tuple[datetime | None, str]:
+    """The deployment directory's modification time ("Installed or updated"), in UTC, and the
+    deployment's local AppStream icon path (128x128 preferred, then 64x64); either is empty
+    when the directory or file cannot be read."""
+    try:
+        raw = ref.get_deploy_dir()
+    except (GLib.Error, OSError, TypeError, AttributeError):
+        return None, ""
+    if not raw:
+        return None, ""
+    deploy = Path(raw)
+    try:
+        installed_date = datetime.fromtimestamp(deploy.stat().st_mtime, tz=timezone.utc)
+    except (OSError, OverflowError, ValueError):
+        installed_date = None
+    icons = deploy / "files/share/app-info/icons/flatpak"
+    for size in ("128x128", "64x64"):
+        icon = icons / size / f"{ref.get_name()}.png"
+        if icon.is_file():
+            return installed_date, str(icon)
+    return installed_date, ""
 
 
 def _override_files(inst, ref) -> list[Path]:

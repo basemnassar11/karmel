@@ -43,9 +43,10 @@ class PreparedBatch:
 def _fp_item_to_dict(item: InstalledItem) -> dict:
     assert item.flatpak is not None
     return {
-        "name": item.name, "version": item.version, "size": item.installed_size,
-        "ref": item.flatpak.ref, "origin": item.flatpak.origin, "commit": item.flatpak.commit,
-        "per_user": item.flatpak.per_user, "kind": item.flatpak.kind.name,
+        "name": item.name, "display_name": item.display_name, "version": item.version,
+        "size": item.installed_size, "ref": item.flatpak.ref, "origin": item.flatpak.origin,
+        "commit": item.flatpak.commit, "per_user": item.flatpak.per_user,
+        "kind": item.flatpak.kind.name,
     }
 
 
@@ -54,6 +55,7 @@ def _fp_item_from_dict(d: dict) -> InstalledItem:
     return InstalledItem(
         name=d["name"], version=d["version"], source=Source.FLATPAK,
         installed_size=d["size"], explicitly_installed=kind is FlatpakKind.APP,
+        display_name=d.get("display_name", ""),
         flatpak=FlatpakFacts(
             ref=d["ref"], kind=kind, origin=d["origin"], commit=d["commit"],
             per_user=d["per_user"],

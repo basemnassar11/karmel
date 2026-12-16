@@ -70,6 +70,14 @@ def _format_when(entry: HistoryEntry) -> str:
         return entry.time.strftime("%Y-%m-%d %H:%M")
 
 
+def _items_label(entry: HistoryEntry) -> str:
+    if not entry.items:
+        return _("Unknown item")
+    if len(entry.items) == 1 and entry.source != "multi":
+        return display_name(entry)
+    return ", ".join(display_name(entry_for_item(entry, raw)) for raw in entry.items)
+
+
 def describe_entry(entry: HistoryEntry) -> EntryText:
     when = _format_when(entry)
     subtitle = _("{when} · {user}").format(when=when, user=entry.user.name)
@@ -83,7 +91,7 @@ def describe_entry(entry: HistoryEntry) -> EntryText:
     removed = entry.kind == "remove" and entry.status == "done"
     if removed and entry.source in FILE_SOURCES:  # an AppImage or Manual Install says it cannot come back
         details.append(blocked_reason(entry))
-    items_label = ", ".join(entry.items) or _("Unknown item")
+    items_label = _items_label(entry)
     return EntryText(_kind_title(entry.kind, items_label), subtitle, _status(entry), tuple(details),
                      reinstallable=removed and not blocked_reason(entry))
 

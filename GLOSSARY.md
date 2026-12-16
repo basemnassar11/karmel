@@ -12,6 +12,10 @@ _Avoid_: Backend (that is the code that reads a Source), package manager, origin
 One unit installed by exactly one **Source**: a deb package, a snap, a Flatpak app or runtime, an AppImage file, or a **Manual Install**. The same program from two Sources is two Installed Items.
 _Avoid_: Package (only APT items are packages), app, program, entry
 
+**AppStream Details**:
+The human-readable name, summary and icon an installed Flatpak carries in its own AppStream metadata, shown as its **Installed Item**'s name, description and icon. The app ID remains the item's identity.
+_Avoid_: appdata, metadata, label
+
 **Manual Install**:
 An **Installed Item** that no package manager owns: a directory in `/opt`, something in `/usr/local`, or a launcher file no package claims.
 _Avoid_: Unpackaged software, custom install

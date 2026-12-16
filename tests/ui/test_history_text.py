@@ -22,6 +22,17 @@ def test_a_finished_removal_names_the_item_user_dependencies_and_space():
     assert text.details == ("Removed along with it: lib, libkeep", "Remove: done, 2.0\u00a0kB freed")
 
 
+def test_a_flatpak_title_uses_the_recorded_appstream_name_and_old_records_fall_back_to_the_app_id():
+    ref = "app/org.gnome.Calculator/x86_64/stable"
+    named = entry(source="flatpak", items=(ref,), details={"name": "Calculator"})
+    old = entry(source="flatpak", items=(ref,), details={})
+    reinstall = entry(kind="reinstall", source="flatpak", items=(ref,), details={"name": "Calculator"})
+
+    assert describe_entry(named).title == "Removed Calculator"
+    assert describe_entry(old).title == "Removed org.gnome.Calculator"
+    assert describe_entry(reinstall).title == "Reinstalled Calculator"
+
+
 def test_a_failed_operation_gives_the_reason():
     text = describe_entry(entry(status="failed", reason="dpkg broke"))
 

@@ -196,6 +196,7 @@ class InstalledItem:
     apt_repos: tuple[AptRepo, ...] = ()
     # Shown in the list when the Source knows them.
     description: str = ""
+    display_name: str = ""  # human-readable name; "" falls back to name
     installed_date: datetime | None = None  # "Installed or updated"; timezone-aware
     icon: str = ""  # themed icon name or absolute file path; "" when unknown
     revision: str = ""

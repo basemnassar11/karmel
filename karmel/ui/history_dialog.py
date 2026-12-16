@@ -7,7 +7,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gtk
 
-from karmel.core.reinstall import entry_for_item
+from karmel.core.reinstall import display_name, entry_for_item
 from karmel.history import HISTORY_PATH, HistoryEntry, read_history
 from karmel.i18n import _
 from karmel.ui.dialog_pages import plain_action_row, plain_expander_row, set_accessible_label
@@ -63,8 +63,7 @@ class HistoryDialog(Adw.Dialog):
                 row.add_row(sub_row)
             if text.reinstallable:
                 button = Gtk.Button(label=_("Reinstall…"), valign=Gtk.Align.CENTER)
-                items_label = ", ".join(entry.items) or _("Unknown item")
-                set_accessible_label(button, _("Reinstall {name}").format(name=items_label))
+                set_accessible_label(button, _("Reinstall {name}").format(name=display_name(entry)))
                 button.connect("clicked", self._reinstall, entry)
                 row.add_suffix(button)
             group.add(row)

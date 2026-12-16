@@ -220,7 +220,8 @@ class PreviewDialog(Adw.Dialog):
         group = Adw.PreferencesGroup(title=GLib.markup_escape_text(SELECTED_HEADING))
         for item in items:
             group.add(plain_action_row(
-                item.name, f"{item.source.label} · {format_size(item.installed_size)}", title_lines=0,
+                item.display_name or item.name,
+                f"{item.source.label} · {format_size(item.installed_size)}", title_lines=0,
             ))
         self._groups.add(group)
         self._shown.append(group)
@@ -272,10 +273,11 @@ class PreviewDialog(Adw.Dialog):
             return
         group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
         for item, ticked in rows:
-            row = plain_action_row(item.name, format_size(item.installed_size), title_lines=0)
+            label = item.display_name or item.name
+            row = plain_action_row(label, format_size(item.installed_size), title_lines=0)
             if tickable:
                 check = Gtk.CheckButton(active=ticked, valign=Gtk.Align.CENTER)
-                set_accessible_label(check, item.name)
+                set_accessible_label(check, label)
                 check.connect("toggled", self._on_tick, item.name)
                 row.add_prefix(check)
                 row.set_activatable_widget(check)

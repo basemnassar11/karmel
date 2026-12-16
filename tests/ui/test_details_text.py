@@ -43,6 +43,20 @@ def test_sort_options_use_the_same_date_label():
     assert [sort_label(k) for k in SortKey] == ["Name", "Size", "Installed or updated"]
 
 
+def test_details_name_row_uses_the_appstream_name_with_app_id_fallback():
+    named = item(name="org.gnome.Calculator", source=Source.FLATPAK, display_name="Calculator")
+    fallback = item(name="org.example.Notes", source=Source.FLATPAK)
+
+    assert dict(details(named))["Name"] == "Calculator"
+    assert dict(details(fallback))["Name"] == "org.example.Notes"
+
+
+def test_overview_shows_a_flatpaks_summary_as_its_description():
+    fp = item(source=Source.FLATPAK, description="Do maths")
+
+    assert dict(overview_facts(fp))["Description"] == "Do maths"
+
+
 def test_overview_facts_shows_not_versioned_and_shortened_location():
     home = Path("/home/tester")
     manual = item(
