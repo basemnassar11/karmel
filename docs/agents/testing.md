@@ -7,6 +7,7 @@ The suite is `python3 -m pytest` (config in `pyproject.toml`). It mirrors the la
 - **Core:** `plan_removal` / `derive_removal` (the window projection) and the Cleanup Step builders.
 - **Helper process:** `python -m karmel.helper` in test mode, driven through `tests/support/helper_run.py` (`run_helper`, `preview_plan`, `plan_json`). Test mode sets `KARMEL_HELPER_TEST_ROOT`, `..._SNAPD`, `..._FLATPAK`, `..._HOME`, `..._TOOLS`; it never starts pkexec or runs as root.
 - **Window:** the pure text modules; the GTK dialogs under `xvfb-run` (the smoke test runs `python3 -m karmel --smoke-test`).
+- **Details:** the Details pane reads fresh `MachineFacts` through its injectable reader seam (`DetailsPane(..., read_machine_facts=...)`); tests pass fixture facts and never read the host.
 
 ## Fixtures
 

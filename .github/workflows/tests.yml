@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Check file size limit
+        run: python3 scripts/check_file_size.py
       - uses: astral-sh/ruff-action@v1
         with:
           args: check

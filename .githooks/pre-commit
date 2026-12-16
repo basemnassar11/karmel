@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Block staged files over 5,000 tokens (tokens = bytes / 4).
-# Skips binaries and anything .gitattributes marks linguist-generated or linguist-vendored.
+# Lint staged Python files and enforce the file-size guard.
 set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
 
 # Lint staged Python files; the rule set and the pre-existing baseline live in ruff.toml.
 if command -v ruff >/dev/null 2>&1; then
@@ -16,38 +17,4 @@ else
   echo "pre-commit: ruff is not installed; skipping Python lint." >&2
 fi
 
-max_tokens=5000
-failed=()
-
-while IFS= read -r f; do
-  attrs=$(git check-attr linguist-generated linguist-vendored -- "$f")
-  grep -qE ': (set|true)$' <<<"$attrs" && continue
-  [[ $(git diff --cached --numstat -- "$f") == -* ]] && continue   # binary
-  tokens=$(( $(git cat-file -s ":$f") / 4 ))                        # staged blob, not working tree
-  (( tokens > max_tokens )) && failed+=("  $f  (~$tokens tokens)")
-done < <(git diff --cached --name-only --diff-filter=ACMR)
-
-(( ${#failed[@]} == 0 )) && exit 0
-
-cat >&2 <<MSG
-pre-commit: these staged files exceed $max_tokens tokens (bytes/4, so ~$((max_tokens * 4)) bytes):
-
-$(printf '%s\n' "${failed[@]}")
-
-Split each file before committing:
-  1. Find the seams: group the file's contents by responsibility (one concept,
-     type, or feature per group). Don't cut at an arbitrary line count.
-  2. Move each group into its own file next to the original, named for what it
-     holds (e.g. orders.ts -> orders/pricing.ts, orders/validation.ts).
-  3. Keep the original path as the public entry point: have it import from or
-     re-export the new files, so callers need no changes.
-  4. For Markdown/docs: keep a short overview in the original and move each
-     large section into its own file, linked from the overview.
-  5. Update imports/links, run the tests, then: git add -A && git commit
-  6. Aim for each new file well under the limit (~3,000 tokens) to leave headroom.
-
-If the file is not hand- or agent-authored (lockfile, codegen, vendored), mark
-it in .gitattributes instead of splitting it:
-  path/to/file linguist-generated
-MSG
-exit 1
+exec python3 "$root/scripts/check_file_size.py" --staged
