@@ -111,6 +111,15 @@ def rows_in(group):
 def label_texts(page):
     return [w.get_label() for w in descendants(page) if isinstance(w, Gtk.Label)]
 
+def group_titles(page):
+    return [title for title, _w in titled_groups(page)]
+
+def assert_protected_group(page, reasons):
+    group = protected_group(page)
+    assert group is not None
+    assert [row.get_title() for row in rows_in(group)] == reasons
+    return group
+
 class FakeBackend:
     source = Source.MANUAL
     def is_available(self): return True
@@ -192,23 +201,36 @@ protected_item = InstalledItem(
     "apt", "2.7.14", Source.APT, 2_000_000, True,
     apt_essential=True, apt_priority="required",
 )
+ordinary_item = InstalledItem("htop", "3.3", Source.APT, 100, True)
+snapd_item = InstalledItem("snapd", "2.60", Source.APT, 100, True)
 expected_reasons = [
     "Ubuntu marks it as essential: the system cannot run without it.",
     "It is part of the base system that every Ubuntu install needs.",
     "It is the package manager that installs and removes software.",
 ]
-win._details.show_item(protected_item, machine=MachineFacts())
-assert win._split.get_collapsed() is True
-win._split.set_show_content(True)
+fixture = {{"machine": MachineFacts(), "reads": 0}}
+def fixture_reader():
+    fixture["reads"] += 1
+    return fixture["machine"]
+
+removed = []
+details = DetailsPane(on_remove=removed.append, read_machine_facts=fixture_reader)
+layout_window = Gtk.Window()
+layout_window.set_default_size(360, 640)
+layout_window.set_child(details)
+layout_window.present()
 pump()
-group = protected_group(win._details._page)
-assert group is not None
-titles = [title for title, _w in titled_groups(win._details._page)]
+assert 300 <= layout_window.get_width() <= 400
+assert details.get_direction() == Gtk.TextDirection.RTL
+
+details.show_item(protected_item)
+assert fixture["reads"] == 1
+pump()
+titles = group_titles(details._page)
 assert titles[:2] == ["Protected Item", "Overview"], titles
 assert titles.index("Protected Item") < titles.index("Overview")
-rows = rows_in(group)
-assert [row.get_title() for row in rows] == expected_reasons
-for row in rows:
+group = assert_protected_group(details._page, expected_reasons)
+for row in rows_in(group):
     assert row.get_title_lines() == 0
     reason_labels = [
         lab for lab in descendants(row)
@@ -221,52 +243,42 @@ for row in rows:
         img for img in descendants(row)
         if isinstance(img, Gtk.Image) and img.get_icon_name() == "dialog-warning-symbolic"
     ]
-assert win._details.get_direction() == Gtk.TextDirection.RTL
-assert win._details._remove_button.get_sensitive() is True
+assert details._remove_button.get_sensitive() is True
+details._remove_button.emit("clicked")
+assert removed == [protected_item]
 
-ordinary_item = InstalledItem("htop", "3.3", Source.APT, 100, True)
-win._details.show_item(ordinary_item, machine=MachineFacts())
-assert protected_group(win._details._page) is None
-titles = [title for title, _w in titled_groups(win._details._page)]
+fixture["machine"] = MachineFacts()
+details.show_item(ordinary_item)
+assert fixture["reads"] == 2
+assert protected_group(details._page) is None
+titles = group_titles(details._page)
 assert "Protected Item" not in titles and "Overview" in titles
-texts = [text.lower() for text in label_texts(win._details._page) if text]
+texts = [text.lower() for text in label_texts(details._page) if text]
 assert not any("not protected" in text or "safe to remove" in text for text in texts)
 
-win._details.show_item(protected_item, machine=MachineFacts())
-assert protected_group(win._details._page) is not None
-win._details.show_item(None)
-assert win._details._stack.get_visible_child_name() == "empty"
-assert protected_group(win._details._page) is None
+fixture["machine"] = MachineFacts()
+details.show_item(protected_item)
+assert fixture["reads"] == 3
+assert_protected_group(details._page, expected_reasons)
+details.show_item(None)
+assert fixture["reads"] == 3
+assert details._stack.get_visible_child_name() == "empty"
+assert protected_group(details._page) is None
 
-removed = []
-facts_sequence = [
-    MachineFacts(snaps_installed=True),
-    MachineFacts(snaps_installed=False),
-]
-reads = []
-def fixture_reader():
-    reads.append(1)
-    return facts_sequence[min(len(reads) - 1, len(facts_sequence) - 1)]
-fresh_pane = DetailsPane(on_remove=removed.append, read_facts=fixture_reader)
-snapd_item = InstalledItem("snapd", "2.60", Source.APT, 100, True)
-fresh_pane.show_item(snapd_item)
-assert len(reads) == 1
-group = protected_group(fresh_pane._page)
-assert group is not None
-assert [row.get_title() for row in rows_in(group)] == [
+fixture["machine"] = MachineFacts(snaps_installed=True)
+details.show_item(snapd_item)
+assert fixture["reads"] == 4
+assert_protected_group(details._page, [
     "Snap apps are installed here, and they cannot run without it.",
-]
-assert fresh_pane._remove_button.get_sensitive() is True
-fresh_pane._remove_button.emit("clicked")
-assert removed == [snapd_item]
-fresh_pane.show_item(snapd_item)
-assert len(reads) == 2
-assert protected_group(fresh_pane._page) is None
-fresh_pane.show_item(None)
-assert len(reads) == 2
-fresh_pane.show_item(snapd_item, machine=MachineFacts(snaps_installed=True))
-assert len(reads) == 2
-assert protected_group(fresh_pane._page) is not None
+])
+fixture["machine"] = MachineFacts(snaps_installed=False)
+details.show_item(snapd_item)
+assert fixture["reads"] == 5
+assert protected_group(details._page) is None
+details.show_item(None)
+assert fixture["reads"] == 5
+assert protected_group(details._page) is None
+layout_window.destroy()
 
 win.destroy()
 print("HARDENED_OK")

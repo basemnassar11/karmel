@@ -35,11 +35,11 @@ class DetailsPane(Adw.Bin):
     """End-aligned workbench pane showing an Installed Item's facts, Evidence, and Remove trigger."""
 
     def __init__(self, on_remove: Callable[[InstalledItem], None],
-                 read_facts: Callable[[], MachineFacts] | None = None):
+                 read_machine_facts: Callable[[], MachineFacts] = read_machine_facts):
         super().__init__()
         self._item: InstalledItem | None = None
         self._on_remove = on_remove
-        self._read_facts = read_facts
+        self._read_machine_facts = read_machine_facts
         self._shown_groups: list[Adw.PreferencesGroup] = []
 
         header = Adw.HeaderBar()
@@ -160,28 +160,23 @@ class DetailsPane(Adw.Bin):
         self._sel_sources.set_visible(bool(summary.by_source))
         self._stack.set_visible_child_name("selection")
 
-    def show_item(self, item: InstalledItem | None,
-                  machine: MachineFacts | None = None) -> None:
+    def show_item(self, item: InstalledItem | None) -> None:
         self._item = item
+        for group in self._shown_groups:
+            self._page.remove(group)
+        self._shown_groups = []
         if item is None:
-            for group in self._shown_groups:
-                self._page.remove(group)
-            self._shown_groups = []
             self._stack.set_visible_child_name("empty")
             return
 
-        facts = machine if machine is not None else (self._read_facts or read_machine_facts)()
+        machine = self._read_machine_facts()
         set_item_icon(self._icon, item)
         label = item.display_label
         self._item_name.set_label(label)
         self._item_sub.set_label(f"{format_size(item.installed_size)} · {item.source.label}")
         set_accessible_label(self._remove_button, _("Remove {name}").format(name=label))
 
-        for group in self._shown_groups:
-            self._page.remove(group)
-        self._shown_groups = []
-
-        reasons = protected_reasons(item, facts)
+        reasons = protected_reasons(item, machine)
         if reasons:
             protected_group = Adw.PreferencesGroup(
                 title=GLib.markup_escape_text(_("Protected Item")),
