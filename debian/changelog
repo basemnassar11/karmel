@@ -1,3 +1,9 @@
+karmel (0.4.0) noble; urgency=medium
+
+  * Show Flatpak AppStream Details in inventory, History and Reinstall
+
+ -- Basem Nassar <basemnassar11@users.noreply.github.com>  Wed, 16 Dec 2026 08:49:45 +0000
+
 karmel (0.3.3) noble; urgency=medium
 
   * Open source: GPL-3.0 licence, security policy, repository renamed to basemnassar11/karmel
