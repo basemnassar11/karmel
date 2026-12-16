@@ -20,6 +20,10 @@ _Avoid_: appdata, metadata, label
 An **Installed Item** that no package manager owns: a directory in `/opt`, something in `/usr/local`, or a launcher file no package claims.
 _Avoid_: Unpackaged software, custom install
 
+**AppImage Folder**:
+A folder Karmel looks in for AppImage Installed Items, including all its subfolders. Defaults live in the user's home; the user can add more.
+_Avoid_: directory, library, scan path
+
 **Application**:
 An **Installed Item** shown in the default view: it has a visible launcher, is a Flatpak app or AppImage, or is a deb the user installed explicitly after the OS was installed.
 _Avoid_: User-facing app, program
