@@ -8,8 +8,10 @@ from collections.abc import Callable, Sequence
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from karmel.core.model import InstalledItem
+from karmel.core.protected import MachineFacts
 from karmel.i18n import _
-from karmel.ui.details_text import overview_facts, selection_summary
+from karmel.machine_facts import read_machine_facts
+from karmel.ui.details_text import overview_facts, protected_reasons, selection_summary
 from karmel.ui.dialog_pages import plain_action_row, set_accessible_label
 from karmel.ui.row_text import (
     TRUST_NOTE, details as trust_details, format_size, item_fallback_icon, trust_icon,
@@ -32,10 +34,12 @@ def set_item_icon(image: Gtk.Image, item: InstalledItem) -> None:
 class DetailsPane(Adw.Bin):
     """End-aligned workbench pane showing an Installed Item's facts, Evidence, and Remove trigger."""
 
-    def __init__(self, on_remove: Callable[[InstalledItem], None]):
+    def __init__(self, on_remove: Callable[[InstalledItem], None],
+                 read_facts: Callable[[], MachineFacts] | None = None):
         super().__init__()
         self._item: InstalledItem | None = None
         self._on_remove = on_remove
+        self._read_facts = read_facts
         self._shown_groups: list[Adw.PreferencesGroup] = []
 
         header = Adw.HeaderBar()
@@ -156,12 +160,17 @@ class DetailsPane(Adw.Bin):
         self._sel_sources.set_visible(bool(summary.by_source))
         self._stack.set_visible_child_name("selection")
 
-    def show_item(self, item: InstalledItem | None) -> None:
+    def show_item(self, item: InstalledItem | None,
+                  machine: MachineFacts | None = None) -> None:
         self._item = item
         if item is None:
+            for group in self._shown_groups:
+                self._page.remove(group)
+            self._shown_groups = []
             self._stack.set_visible_child_name("empty")
             return
 
+        facts = machine if machine is not None else (self._read_facts or read_machine_facts)()
         set_item_icon(self._icon, item)
         label = item.display_label
         self._item_name.set_label(label)
@@ -171,6 +180,20 @@ class DetailsPane(Adw.Bin):
         for group in self._shown_groups:
             self._page.remove(group)
         self._shown_groups = []
+
+        reasons = protected_reasons(item, facts)
+        if reasons:
+            protected_group = Adw.PreferencesGroup(
+                title=GLib.markup_escape_text(_("Protected Item")),
+            )
+            set_accessible_label(protected_group, _("Protected Item"))
+            for reason in reasons:
+                row = plain_action_row(reason, title_lines=0)
+                row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic", valign=Gtk.Align.CENTER))
+                set_accessible_label(row, reason)
+                protected_group.add(row)
+            self._page.add(protected_group)
+            self._shown_groups.append(protected_group)
 
         overview = Adw.PreferencesGroup(title=GLib.markup_escape_text(_("Overview")))
         for label, value in overview_facts(item):

@@ -10,6 +10,7 @@ from gi.repository import GLib
 
 from karmel.core.browse import SortKey
 from karmel.core.model import InstalledItem, Source
+from karmel.core.protected import MachineFacts, check as check_protected
 from karmel.i18n import _
 from karmel.ui.row_text import details as trust_details, format_size, short_path
 
@@ -88,6 +89,12 @@ def overview_facts(item: InstalledItem, home: Path | None = None) -> list[tuple[
     if item.description:
         facts.append((_("Description"), item.description))
     return facts
+
+
+def protected_reasons(item: InstalledItem, machine: MachineFacts) -> tuple[str, ...]:
+    """Plain-language reasons this item itself is a Protected Item, in rule order."""
+    hits = check_protected((item,), machine)
+    return hits[0].reasons if hits else ()
 
 
 def details(item: InstalledItem) -> list[tuple[str, str]]:

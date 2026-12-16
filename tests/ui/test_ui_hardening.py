@@ -66,13 +66,14 @@ def test_gtk_ui_handles_narrow_viewport_rtl_and_special_characters(tmp_path):
 import time, gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk, GLib
+from gi.repository import Adw, Gtk, GLib, Pango
 from pathlib import Path
 from karmel.core.model import InstalledItem, FileFacts, Source, CleanupStep, CleanupKind, CleanupEntry, Preview, ProtectedHit, RemovalMode, LeftoverEntry
+from karmel.core.protected import MachineFacts
 from karmel.preferences import Preferences
 from karmel.ui.dialog_pages import clamp_fraction, escape_markup
 from karmel.ui.window import MainWindow
-from karmel.ui.details_pane import set_item_icon
+from karmel.ui.details_pane import DetailsPane, set_item_icon
 from karmel.ui.preview_dialog import PreviewDialog
 from karmel.ui.preferences_dialog import PreferencesDialog
 from karmel.ui.repair_dialog import RepairDialog
@@ -85,6 +86,30 @@ assert escape_markup("a & b <c> 'd'") == "a &amp; b &lt;c&gt; 'd'"
 
 Adw.init()
 Gtk.Widget.set_default_direction(Gtk.TextDirection.RTL)
+
+def descendants(widget):
+    child = widget.get_first_child()
+    while child is not None:
+        yield child
+        yield from descendants(child)
+        child = child.get_next_sibling()
+
+def titled_groups(page):
+    return [
+        (w.get_title(), w) for w in descendants(page)
+        if isinstance(w, Adw.PreferencesGroup) and w.get_title()
+    ]
+
+def protected_group(page):
+    matches = [w for title, w in titled_groups(page) if title == "Protected Item"]
+    assert len(matches) <= 1
+    return matches[0] if matches else None
+
+def rows_in(group):
+    return [w for w in descendants(group) if isinstance(w, Adw.ActionRow)]
+
+def label_texts(page):
+    return [w.get_label() for w in descendants(page) if isinstance(w, Gtk.Label)]
 
 class FakeBackend:
     source = Source.MANUAL
@@ -109,6 +134,14 @@ deadline = time.monotonic() + 5
 while win._stack.get_visible_child_name() != "list" and time.monotonic() < deadline:
     ctx.iteration(False)
     time.sleep(0.01)
+
+def pump(seconds=0.15):
+    context = GLib.MainContext.default()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        while context.pending():
+            context.iteration(False)
+        time.sleep(0.01)
 
 assert 300 <= win.get_width() <= 400
 assert win._split.get_collapsed() is True
@@ -153,6 +186,87 @@ rd._show(RepairPreview(simulation=RepairSimulation()))
 assert rd._stack.get_visible_child_name() == "clean"
 assert rd._confirm_bar.get_visible() is False
 rd.close()
+
+# Details pane: injected fixture MachineFacts only, never host facts or root.
+protected_item = InstalledItem(
+    "apt", "2.7.14", Source.APT, 2_000_000, True,
+    apt_essential=True, apt_priority="required",
+)
+expected_reasons = [
+    "Ubuntu marks it as essential: the system cannot run without it.",
+    "It is part of the base system that every Ubuntu install needs.",
+    "It is the package manager that installs and removes software.",
+]
+win._details.show_item(protected_item, machine=MachineFacts())
+assert win._split.get_collapsed() is True
+win._split.set_show_content(True)
+pump()
+group = protected_group(win._details._page)
+assert group is not None
+titles = [title for title, _w in titled_groups(win._details._page)]
+assert titles[:2] == ["Protected Item", "Overview"], titles
+assert titles.index("Protected Item") < titles.index("Overview")
+rows = rows_in(group)
+assert [row.get_title() for row in rows] == expected_reasons
+for row in rows:
+    assert row.get_title_lines() == 0
+    reason_labels = [
+        lab for lab in descendants(row)
+        if isinstance(lab, Gtk.Label) and lab.get_label() == row.get_title()
+    ]
+    assert reason_labels
+    assert all(lab.get_wrap() for lab in reason_labels)
+    assert all(lab.get_ellipsize() == Pango.EllipsizeMode.NONE for lab in reason_labels)
+    assert [
+        img for img in descendants(row)
+        if isinstance(img, Gtk.Image) and img.get_icon_name() == "dialog-warning-symbolic"
+    ]
+assert win._details.get_direction() == Gtk.TextDirection.RTL
+assert win._details._remove_button.get_sensitive() is True
+
+ordinary_item = InstalledItem("htop", "3.3", Source.APT, 100, True)
+win._details.show_item(ordinary_item, machine=MachineFacts())
+assert protected_group(win._details._page) is None
+titles = [title for title, _w in titled_groups(win._details._page)]
+assert "Protected Item" not in titles and "Overview" in titles
+texts = [text.lower() for text in label_texts(win._details._page) if text]
+assert not any("not protected" in text or "safe to remove" in text for text in texts)
+
+win._details.show_item(protected_item, machine=MachineFacts())
+assert protected_group(win._details._page) is not None
+win._details.show_item(None)
+assert win._details._stack.get_visible_child_name() == "empty"
+assert protected_group(win._details._page) is None
+
+removed = []
+facts_sequence = [
+    MachineFacts(snaps_installed=True),
+    MachineFacts(snaps_installed=False),
+]
+reads = []
+def fixture_reader():
+    reads.append(1)
+    return facts_sequence[min(len(reads) - 1, len(facts_sequence) - 1)]
+fresh_pane = DetailsPane(on_remove=removed.append, read_facts=fixture_reader)
+snapd_item = InstalledItem("snapd", "2.60", Source.APT, 100, True)
+fresh_pane.show_item(snapd_item)
+assert len(reads) == 1
+group = protected_group(fresh_pane._page)
+assert group is not None
+assert [row.get_title() for row in rows_in(group)] == [
+    "Snap apps are installed here, and they cannot run without it.",
+]
+assert fresh_pane._remove_button.get_sensitive() is True
+fresh_pane._remove_button.emit("clicked")
+assert removed == [snapd_item]
+fresh_pane.show_item(snapd_item)
+assert len(reads) == 2
+assert protected_group(fresh_pane._page) is None
+fresh_pane.show_item(None)
+assert len(reads) == 2
+fresh_pane.show_item(snapd_item, machine=MachineFacts(snaps_installed=True))
+assert len(reads) == 2
+assert protected_group(fresh_pane._page) is not None
 
 win.destroy()
 print("HARDENED_OK")
